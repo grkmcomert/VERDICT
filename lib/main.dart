@@ -24,7 +24,6 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:app_tracking_transparency/app_tracking_transparency.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
-import 'package:timezone/timezone.dart' as tz;
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'firebase_options.dart';
 import 'ad_consent_flow.dart';
@@ -33,6 +32,7 @@ import 'telemetry_service.dart';
 import 'tr_en_phrase_localizations.dart';
 import 'did_you_know_phrase_localizations.dart';
 import 'privacy_policy_localizations.dart';
+import 'growth_history.dart';
 
 final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
     FlutterLocalNotificationsPlugin();
@@ -1055,65 +1055,15 @@ class _RootAppState extends State<RootApp> {
       final String locale = Platform.localeName;
       final String langCode =
           locale.toLowerCase().split(RegExp(r'[_-]')).first.trim();
-      final String title = localizeTrEn(
-          langCode, 'Takipten Çıkanlar Olabilir!', 'You May Have Unfollowers!');
-      final String body = localizeTrEn(
+      await GrowthHistory.scheduleReminders(
+        flutterLocalNotificationsPlugin,
         langCode,
-        'Hesabını kontrol et!',
-        'Check your account!',
+        baseId: _dailyReminderBaseId,
+        days: _dailyReminderDaysToSchedule,
       );
-      final tz.TZDateTime now = tz.TZDateTime.now(tz.local);
-      for (int i = 0; i < _dailyReminderDaysToSchedule; i++) {
-        await flutterLocalNotificationsPlugin.cancel(
-          id: _dailyReminderBaseId + i,
-        );
-      }
-      try {
-        for (int i = 0; i < _dailyReminderDaysToSchedule; i++) {
-          final tz.TZDateTime day = tz.TZDateTime(
-            tz.local,
-            now.year,
-            now.month,
-            now.day,
-          ).add(Duration(days: i));
-          final tz.TZDateTime scheduleAt = _randomReminderTimeForDay(day);
-          if (!scheduleAt.isAfter(now)) continue;
-          await flutterLocalNotificationsPlugin.zonedSchedule(
-            id: _dailyReminderBaseId + i,
-            title: title,
-            body: body,
-            scheduledDate: scheduleAt,
-            notificationDetails: const NotificationDetails(
-              android: AndroidNotificationDetails(
-                'daily_analysis_channel',
-                'Daily Analysis',
-                channelDescription: 'Daily reminder to check followers',
-                importance: Importance.max,
-                priority: Priority.high,
-              ),
-              iOS: DarwinNotificationDetails(),
-            ),
-            androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-          );
-        }
-      } catch (e) {
-        debugPrint('ZonedSchedule hatası: $e');
-      }
     } catch (e) {
       debugPrint('Bildirim genel hata: $e');
     }
-  }
-
-  tz.TZDateTime _randomReminderTimeForDay(tz.TZDateTime day) {
-    const int startMinute = 11 * 60;
-    const int endMinute = 21 * 60 + 30;
-    final int seed = day.year * 10000 + day.month * 100 + day.day;
-    final Random random = Random(seed);
-    final int minuteOfDay =
-        startMinute + random.nextInt(endMinute - startMinute + 1);
-    final int hour = minuteOfDay ~/ 60;
-    final int minute = minuteOfDay % 60;
-    return tz.TZDateTime(tz.local, day.year, day.month, day.day, hour, minute);
   }
 
   Future<void> _checkAppLaunchForRating() async {
@@ -2670,6 +2620,9 @@ class _DashboardScreenState extends State<DashboardScreen>
   };
 
   bool _hasAnalyzed = false;
+
+  /// Follower counts of recent analyses for the trend card (per account).
+  List<GrowthSnapshot> _growth = const [];
 
   String followersCount = '?',
       followingCount = '?',
@@ -13973,6 +13926,18 @@ class _DashboardScreenState extends State<DashboardScreen>
                                 const SizedBox(height: 10),
                                 _buildLogoutButton(isDarkMode),
                               ],
+                              if (isLoggedIn &&
+                                  _hasAnalyzed &&
+                                  _growth.isNotEmpty) ...[
+                                const SizedBox(height: 18),
+                                GrowthHistoryCard(
+                                  history: _growth,
+                                  lang: _lang,
+                                  cardColor: cardColor,
+                                  textColor: textColor,
+                                  accent: primaryColor,
+                                ),
+                              ],
                               if (_shouldShowNativeAdPanel) ...[
                                 const SizedBox(height: 18),
                                 _buildNativeAdPanel(primaryColor),
@@ -16790,7 +16755,31 @@ if (response.statusCode == 429) {
         _syncCountsForUi();
       });
     }
+    if (isLoggedIn && hasStoredAnalysis && lastUpdateMs != null) {
+      unawaited(_recordGrowth(accountUserId, lastUpdateMs));
+    }
     await _startCountdownFromStoredTime();
+  }
+
+  /// Saves this analysis to the trend history (once per analysis) and refreshes the card.
+  Future<void> _recordGrowth(String userId, int lastUpdateMs) async {
+    try {
+      final DateTime at = DateTime.fromMillisecondsSinceEpoch(lastUpdateMs);
+      final bool isNew = await GrowthHistory.record(userId, at,
+          followers: followersMap.length,
+          following: followingMap.length,
+          unfollowers: unfollowersMap.length,
+          newFollowers: newFollowersMap.length);
+      final List<GrowthSnapshot> history = await GrowthHistory.load(userId);
+      if (!mounted) return;
+      setState(() => _growth = history);
+      if (isNew) {
+        unawaited(GrowthHistory.onNewAnalysis(
+            flutterLocalNotificationsPlugin, _lang, at));
+      }
+    } catch (e) {
+      debugPrint('Growth history update failed: $e');
+    }
   }
 
   Map<String, String> _safeMapCast(dynamic input) {

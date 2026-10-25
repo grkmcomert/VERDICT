@@ -1,0 +1,133 @@
+# VERDICT iOS: Shorebird release (keeps over-the-air patches working) -> signed IPA -> TestFlight.
+# Mirrors the Codemagic "verdict-release-workflow". Signing uses the App Store Connect API key
+# (codemagic-cli-tools), so the certificate and App Store profile are fetched or created automatically.
+#
+# Repository secrets:
+#   APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_KEY_IDENTIFIER, APP_STORE_CONNECT_PRIVATE_KEY (.p8 contents)
+#   CERTIFICATE_PRIVATE_KEY  RSA key of the distribution certificate (PEM)
+#   SHOREBIRD_TOKEN          Shorebird CI token
+#
+# Before a new version goes out, add it to the Firebase Remote Config key "currentappversion";
+# the app shows a blocking "update available" screen for any version not listed there.
+name: iOS IPA (Shorebird)
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload_to_testflight:
+        description: "TestFlight'a yükle"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-release
+  cancel-in-progress: false
+
+env:
+  BUNDLE_ID: com.grkmcomert.unfollowerscurrent
+  APP_STORE_APP_ID: "6758860189"
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
+      APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+      CERTIFICATE_PRIVATE_KEY: ${{ secrets.CERTIFICATE_PRIVATE_KEY }}
+      SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check secrets
+        run: |
+          missing=0
+          for v in APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_KEY_IDENTIFIER APP_STORE_CONNECT_PRIVATE_KEY CERTIFICATE_PRIVATE_KEY SHOREBIRD_TOKEN; do
+            if [ -z "${!v}" ]; then echo "::error::$v secret eksik"; missing=1; fi
+          done
+          exit $missing
+
+      - name: Select latest Xcode
+        run: |
+          XCODE_PATH=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE_PATH/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install Shorebird and codemagic-cli-tools
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/shorebirdtech/install/main/install.sh | bash
+          echo "$HOME/.shorebird/bin" >> "$GITHUB_PATH"
+          pip3 install --break-system-packages codemagic-cli-tools || pip3 install codemagic-cli-tools
+
+      - name: Check Shorebird config
+        run: bash tool/check_shorebird.sh
+
+      - name: Prepare iOS languages and orientation
+        run: |
+          set -euo pipefail
+          PLIST_PATH="ios/Runner/Info.plist"
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleLocalizations" "$PLIST_PATH" || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleLocalizations array" "$PLIST_PATH"
+          LANGS=("en" "tr" "de" "ko" "ja" "ru" "pt" "ar" "es" "es-MX" "hi" "hu" "zh-Hans" "id" "nl" "fr" "it" "vi" "th" "pl")
+          idx=0
+          for lang in "${LANGS[@]}"; do
+            /usr/libexec/PlistBuddy -c "Add :CFBundleLocalizations:$idx string $lang" "$PLIST_PATH"
+            mkdir -p "ios/Runner/$lang.lproj"
+            [ -f "ios/Runner/$lang.lproj/InfoPlist.strings" ] || touch "ios/Runner/$lang.lproj/InfoPlist.strings"
+            idx=$((idx+1))
+          done
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDevelopmentRegion en" "$PLIST_PATH" || \
+          /usr/libexec/PlistBuddy -c "Add :CFBundleDevelopmentRegion string en" "$PLIST_PATH"
+          /usr/libexec/PlistBuddy -c "Delete :UISupportedInterfaceOrientations" "$PLIST_PATH" || true
+          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations array" "$PLIST_PATH"
+          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:0 string UIInterfaceOrientationPortrait" "$PLIST_PATH"
+
+      - name: Code signing (App Store Connect API)
+        run: |
+          project_file="ios/Runner.xcodeproj/project.pbxproj"
+          grep -Fq "PRODUCT_BUNDLE_IDENTIFIER = $BUNDLE_ID;" "$project_file" || { echo "Bundle ID uyuşmuyor"; exit 1; }
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID" --strict-match-identifier --type IOS_APP_STORE --create
+          keychain add-certificates
+          xcode-project use-profiles --custom-export-options='{"manageAppVersionAndBuildNumber":false}'
+
+      - name: Version
+        id: version
+        run: |
+          NAME=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
+          BUILD=$(grep '^version:' pubspec.yaml | sed 's/.*+//')
+          LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APP_ID" 2>/dev/null | tail -1 || echo 0)
+          [[ "$LATEST" =~ ^[0-9]+$ ]] || LATEST=0
+          [ "$BUILD" -le "$LATEST" ] && BUILD=$((LATEST + 1))
+          echo "Sürüm $NAME ($BUILD), TestFlight'taki son derleme: $LATEST"
+          echo "build_name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "build_number=$BUILD" >> "$GITHUB_OUTPUT"
+
+      - name: Shorebird iOS release
+        run: |
+          shorebird release ios --confirm \
+            --build-name="${{ steps.version.outputs.build_name }}" \
+            --build-number="${{ steps.version.outputs.build_number }}" \
+            --export-options-plist="$HOME/export_options.plist"
+          ls -la build/ios/ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verdict-${{ steps.version.outputs.build_name }}-${{ steps.version.outputs.build_number }}
+          path: |
+            build/ios/ipa/*.ipa
+            pubspec.lock
+            ios/Podfile.lock
+          if-no-files-found: error
+
+      - name: Upload to TestFlight
+        if: ${{ inputs.upload_to_testflight }}
+        run: app-store-connect publish --path "$(ls build/ios/ipa/*.ipa | head -1)"
+
+      - name: Clean up keychain
+        if: always()
+        run: keychain use-login || true
