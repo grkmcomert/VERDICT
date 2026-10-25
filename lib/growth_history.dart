@@ -213,7 +213,7 @@ class GrowthHistoryCard extends StatelessWidget {
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Icon(Icons.insights_rounded, color: accent, size: 22),
+          const Text('📈', style: TextStyle(fontSize: 20)),
           const SizedBox(width: 8),
           Expanded(
             child: Text(_t('TAKİPÇİ TRENDİN', 'YOUR FOLLOWER TREND'),
