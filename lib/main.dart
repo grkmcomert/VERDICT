@@ -14525,6 +14525,37 @@ class _DashboardScreenState extends State<DashboardScreen>
       processingStarted = false;
     }
 
+    // The rewarded ad runs while the analysis fetches in the background, so
+    // the user doesn't wait for the ad before the scan starts. Results are
+    // only committed after the ad resolves (see awaitRewardedAdGate).
+    Future<Map<String, dynamic>>? pendingRewardedAd;
+    void startRewardedAdInBackground() {
+      if (!processingStarted && mounted) startProcessingUi();
+      final Future<Map<String, dynamic>> adFuture =
+          _showRewardedAdWithResult();
+      pendingRewardedAd = adFuture;
+      unawaited(adFuture.then((adResult) {
+        if (adResult["status"] == false && _isUserCausedAdFailure(adResult)) {
+          _fetchChunkStopRequested = true;
+        }
+      }));
+    }
+
+    Future<bool> awaitRewardedAdGate() async {
+      final Future<Map<String, dynamic>>? adFuture = pendingRewardedAd;
+      if (adFuture == null) return true;
+      final Map<String, dynamic> adResult = await adFuture;
+      if (adResult["status"] == false) {
+        final String adError = (adResult["error"] ?? '').toString().trim();
+        if (adError.isNotEmpty) _setGoogleAdWarning(adError);
+        if (_isUserCausedAdFailure(adResult)) {
+          stopProcessingUi();
+          return false;
+        }
+      }
+      return true;
+    }
+
     final prefs = await SharedPreferences.getInstance();
     await _refreshSessionCookieFromWebViewStore();
     String cookie = (savedCookie ?? '').trim();
@@ -14593,13 +14624,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             await _promptPremiumPurchaseIfNeeded(prefs, now);
         if (!premiumAccepted) return;
       } else {
-        final adResult = await _showRewardedAdWithResult();
-        if (adResult["status"] == false) {
-          final String adError = (adResult["error"] ?? '').toString().trim();
-          if (adError.isNotEmpty) _setGoogleAdWarning(adError);
-          final bool userCaused = _isUserCausedAdFailure(adResult);
-          if (userCaused) return;
-        }
+        startRewardedAdInBackground();
       }
       initialLoginAdHandled = true;
     }
@@ -14629,14 +14654,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                     await _promptPremiumPurchaseIfNeeded(prefs, now);
                 if (!premiumAccepted) return;
               } else {
-                final adResult = await _showRewardedAdWithResult();
-                if (adResult["status"] == false) {
-                  final String adError =
-                      (adResult["error"] ?? '').toString().trim();
-                  if (adError.isNotEmpty) _setGoogleAdWarning(adError);
-                  final bool userCaused = _isUserCausedAdFailure(adResult);
-                  if (userCaused) return;
-                }
+                startRewardedAdInBackground();
               }
             }
           } else {
@@ -14674,16 +14692,7 @@ class _DashboardScreenState extends State<DashboardScreen>
 
                 if (wantWatch == true) {
                   // When ads are disabled (premium / admin), skip the rewarded ad entirely.
-                  if (!adsDisabled) {
-                    final adResult = await _showRewardedAdWithResult();
-                    if (adResult["status"] == false) {
-                      final String adError =
-                          (adResult["error"] ?? '').toString().trim();
-                      if (adError.isNotEmpty) _setGoogleAdWarning(adError);
-                      final bool userCaused = _isUserCausedAdFailure(adResult);
-                      if (userCaused) return;
-                    }
-                  }
+                  if (!adsDisabled) startRewardedAdInBackground();
                 } else {
                   stopProcessingUi();
                   return;
@@ -14879,6 +14888,7 @@ try {
             baselineFollowingSig == probeFollowingSig;
 
         if (noChange) {
+          if (!await awaitRewardedAdGate()) return;
           _logFirebaseDiagnostic(
             'analysis',
             'fast probe: no change detected, followers=$tFollowers following=$tFollowing',
@@ -14924,7 +14934,10 @@ try {
           ));
           _setAnalysisProgressCap(0.985);
           await _finishProgressUi();
-          unawaited(_showEntryInterstitialIfEligible('analysis_end'));
+          // Only one ad per analysis: skip the interstitial after a rewarded ad.
+          if (pendingRewardedAd == null) {
+            unawaited(_showEntryInterstitialIfEligible('analysis_end'));
+          }
 
           if (_justWatchedReward) {
             if (mounted) {
@@ -15021,6 +15034,7 @@ try {
         return;
       }
 
+      if (!await awaitRewardedAdGate()) return;
       if (nFollowers.isNotEmpty || nFollowing.isNotEmpty) {
         _setAnalysisProgressCap(0.985);
         await Future.delayed(const Duration(milliseconds: 16));
@@ -15039,7 +15053,10 @@ try {
             probeFollowing: nFollowing,
           );
           await _finishProgressUi();
-          unawaited(_showEntryInterstitialIfEligible('analysis_end'));
+          // Only one ad per analysis: skip the interstitial after a rewarded ad.
+          if (pendingRewardedAd == null) {
+            unawaited(_showEntryInterstitialIfEligible('analysis_end'));
+          }
           if (_justWatchedReward) setState(() => _justWatchedReward = false);
           if (mounted)
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -15062,7 +15079,10 @@ try {
                 : DateTime.now().difference(_analysisStartedAt!),
           ));
           await _finishProgressUi();
-          unawaited(_showEntryInterstitialIfEligible('analysis_end'));
+          // Only one ad per analysis: skip the interstitial after a rewarded ad.
+          if (pendingRewardedAd == null) {
+            unawaited(_showEntryInterstitialIfEligible('analysis_end'));
+          }
 
           if (_justWatchedReward) setState(() => _justWatchedReward = false);
           if (mounted)
