@@ -69,6 +69,20 @@ const MethodChannel _cookieChannel =
 const MethodChannel _reviewChannel =
     MethodChannel('com.grkmcomert.unfollowerscurrent/review');
 
+// Last sessionid Instagram rotated through one of the app's own HTTP
+// responses (not through the WebView).
+const String _appRotatedSessionIdKey = 'session_app_rotated_sessionid';
+
+Future<void> _pushCookiesToWebViewStore(Map<String, String> cookies) async {
+  if (cookies.isEmpty) return;
+  try {
+    await _cookieChannel.invokeMethod<bool>('setCookies', <String, dynamic>{
+      'url': 'https://www.instagram.com/',
+      'cookies': cookies,
+    }).timeout(const Duration(seconds: 4));
+  } catch (_) {}
+}
+
 Future<void> _clearInstagramWebSessionStorage() async {
   try {
     await WebViewCookieManager()
@@ -6818,6 +6832,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       _checkRatingDialog();
       await _maybeLoadBannerAfterConsent();
       unawaited(_prefetchEntryInterstitialAd());
+      _startPremiumNudgeTimer();
       unawaited(() async {
         await _waitForAdConsentFlow();
         if (!mounted) return;
@@ -7139,6 +7154,30 @@ class _DashboardScreenState extends State<DashboardScreen>
         userId: savedUserId,
       );
     } catch (_) {}
+  }
+
+  bool _usernameRetryRunning = false;
+
+  // Instagram sometimes rejects the first profile lookup right after login,
+  // which left the home screen showing "Welcome," with no name.
+  Future<void> _retryUsernameUntilKnown() async {
+    if (_usernameRetryRunning) return;
+    _usernameRetryRunning = true;
+    try {
+      const List<int> delaysSec = <int>[2, 8, 25, 60];
+      for (final int sec in delaysSec) {
+        await Future<void>.delayed(Duration(seconds: sec));
+        if (!mounted || !isLoggedIn) return;
+        if (!_isPlaceholderUsername(currentUsername)) break;
+        await _refreshUsernameForBanCheckIfNeeded();
+      }
+      if (!_isPlaceholderUsername(currentUsername)) {
+        unawaited(_persistOwnerUsernameIfNeeded(currentUsername));
+        _applyUserFlags();
+      }
+    } finally {
+      _usernameRetryRunning = false;
+    }
   }
 
   Future<void> _loadRemoteUserFlags() async {
@@ -9753,6 +9792,112 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (_adsDisabled) return true;
     if (_analysisWindowCount(prefs, now) < 2) return true;
     return _startPremiumPurchaseFlow();
+  }
+
+  // ---- Premium nudges -----------------------------------------------------
+  // Short, rotating reminders while the user browses the app. Throttled so
+  // they never feel spammy: at most once per 2 hours and 4 times a day, and
+  // never during an analysis, an ad, or for premium/ad-free users.
+  Timer? _premiumNudgeTimer;
+  final DateTime _premiumNudgeSessionStart = DateTime.now();
+  static const Duration _premiumNudgeMinGap = Duration(hours: 2);
+  static const int _premiumNudgeMaxPerDay = 4;
+
+  void _startPremiumNudgeTimer() {
+    _premiumNudgeTimer?.cancel();
+    _premiumNudgeTimer = Timer.periodic(const Duration(minutes: 3), (_) {
+      unawaited(_maybeShowPremiumNudge());
+    });
+  }
+
+  Future<void> _maybeShowPremiumNudge({bool afterAnalysis = false}) async {
+    if (!mounted || _adsDisabled || _isAdminUser || _isBanned) return;
+    if (isProcessing || _isRewardedLoading || _isEntryInterstitialInFlight) {
+      return;
+    }
+    if (_appLifecycleState != AppLifecycleState.resumed) return;
+    // Let the user settle in before the first reminder of a session.
+    if (!afterAnalysis &&
+        DateTime.now().difference(_premiumNudgeSessionStart) <
+            const Duration(seconds: 90)) {
+      return;
+    }
+
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final DateTime now = DateTime.now();
+    final int lastMs = prefs.getInt('premium_nudge_last_ms') ?? 0;
+    if (lastMs > 0 &&
+        now.difference(DateTime.fromMillisecondsSinceEpoch(lastMs)) <
+            _premiumNudgeMinGap) {
+      return;
+    }
+    final String dayKey =
+        'premium_nudge_day_${now.toIso8601String().substring(0, 10)}';
+    final int todayCount = prefs.getInt(dayKey) ?? 0;
+    if (todayCount >= _premiumNudgeMaxPerDay) return;
+
+    final List<List<String>> messages = <List<String>>[
+      <String>[
+        "Premium'da reklam yok: analizini başlat, sonuçlar anında gelsin.",
+        'Premium has no ads: start an analysis and get results instantly.',
+      ],
+      <String>[
+        "30 saatlik bekleme süresi Premium'da yok. İstediğin an analiz et.",
+        'No 30-hour wait with Premium. Analyze whenever you want.',
+      ],
+      <String>[
+        'Hikayeleri reklam izlemeden aç: Premium bunu da kapsıyor.',
+        'Open stories without watching ads: Premium covers that too.',
+      ],
+      <String>[
+        "Premium'a geç: reklam yok, bekleme yok, sınırsız analiz.",
+        'Go Premium: no ads, no waiting, unlimited analyses.',
+      ],
+      <String>[
+        'Seni kimin takipten çıktığını beklemeden gör. Premium çok avantajlı.',
+        'See who unfollowed you without waiting. Premium is a great deal.',
+      ],
+    ];
+    final int index = (prefs.getInt('premium_nudge_index') ?? 0) %
+        messages.length;
+    final List<String> msg = messages[index];
+
+    if (!mounted) return;
+    final ScaffoldMessengerState? messenger =
+        ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+
+    await prefs.setInt('premium_nudge_last_ms', now.millisecondsSinceEpoch);
+    await prefs.setInt(dayKey, todayCount + 1);
+    await prefs.setInt('premium_nudge_index', index + 1);
+    _logFirebaseDiagnostic('purchase', 'premium nudge shown index=$index');
+
+    messenger.showSnackBar(SnackBar(
+      behavior: SnackBarBehavior.floating,
+      duration: const Duration(seconds: 7),
+      backgroundColor: const Color(0xFF2B1F00),
+      content: Row(
+        children: <Widget>[
+          Icon(Icons.workspace_premium_rounded,
+              color: Colors.amber.shade400, size: 22),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              localizeTrEn(_lang, msg[0], msg[1]),
+              style: const TextStyle(color: Colors.white),
+            ),
+          ),
+        ],
+      ),
+      action: SnackBarAction(
+        label: localizeTrEn(_lang, 'İNCELE', 'SEE'),
+        textColor: Colors.amber.shade400,
+        onPressed: () {
+          _logFirebaseDiagnostic('purchase', 'premium nudge tapped');
+          unawaited(_showPremiumCardPurchaseDialog());
+        },
+      ),
+    ));
   }
 
   Future<void> _showPremiumCardPurchaseDialog() async {
@@ -12929,6 +13074,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       'session_cookie',
       'session_user_id',
       'ig_www_claim',
+      _appRotatedSessionIdKey,
       'target_user_id',
       'cached_follower_count',
       'cached_following_count',
@@ -13079,12 +13225,52 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
   }
 
+  String _storedCookieWithSessionId(
+      SharedPreferences prefs, String sessionId) {
+    final List<String> candidates = <String>[
+      savedCookie ?? '',
+      prefs.getString('session_cookie') ?? '',
+      ...prefs
+          .getKeys()
+          .where((key) => key.startsWith('session_cookie_'))
+          .map((key) => prefs.getString(key) ?? ''),
+    ];
+    for (final String candidate in candidates) {
+      final String clean = candidate.trim();
+      if (clean.isEmpty) continue;
+      if (_extractCookieValue(clean, 'sessionid').trim() == sessionId) {
+        return clean;
+      }
+    }
+    return '';
+  }
+
   Future<bool> _refreshSessionCookieFromWebViewStore(
       {bool updateUserId = true, bool allowWhenLoggedOut = false}) async {
     if (!allowWhenLoggedOut && !isLoggedIn) return false;
 
-    final String? cookie = await _readCookieFromWebViewStore();
+    String? cookie = await _readCookieFromWebViewStore();
     if (cookie == null) return false;
+
+    final prefs = await SharedPreferences.getInstance();
+    final String appRotatedSessionId =
+        (prefs.getString(_appRotatedSessionIdKey) ?? '').trim();
+    if (appRotatedSessionId.isNotEmpty &&
+        _extractCookieValue(cookie, 'sessionid').trim() !=
+            appRotatedSessionId) {
+      // The WebView still holds a sessionid that Instagram already replaced
+      // via an app-side response. Keep the newer stored cookie and repair
+      // the WebView store instead of downgrading to the stale session.
+      final String newer =
+          _storedCookieWithSessionId(prefs, appRotatedSessionId);
+      if (newer.isNotEmpty) {
+        final Map<String, String> newerMap = _parseCookieHeader(newer);
+        final Map<String, String> merged = _parseCookieHeader(cookie)
+          ..addAll(newerMap);
+        unawaited(_pushCookiesToWebViewStore(newerMap));
+        cookie = _cookieMapToHeader(merged);
+      }
+    }
 
     final String previous = (savedCookie ?? '').trim();
     String? updatedUserId = savedUserId;
@@ -13096,7 +13282,6 @@ class _DashboardScreenState extends State<DashboardScreen>
       }
     }
 
-    final prefs = await SharedPreferences.getInstance();
     if (_cleanSessionUserId(updatedUserId).isNotEmpty) {
       await _persistActiveSessionPrefs(
         prefs,
@@ -13254,6 +13439,10 @@ class _DashboardScreenState extends State<DashboardScreen>
           )
           .timeout(const Duration(seconds: 4));
 
+      _refreshSessionCookieFromResponseHeaders(
+        response.headers,
+        requestCookie: cookie,
+      );
       final int status = response.statusCode;
       final String body = _safeResponseBody(response).toLowerCase();
       if (status == 200 && body.contains('"status":"ok"')) return true;
@@ -13342,6 +13531,10 @@ class _DashboardScreenState extends State<DashboardScreen>
         userId: userId,
         userAgent: restoredUa,
       );
+      // The probe may have received rotated cookies; don't overwrite them
+      // with the older local copy below.
+      final String probedCookie = (savedCookie ?? '').trim();
+      if (probedCookie.isNotEmpty) cookie = probedCookie;
       if (active == false) {
         final bool hasUsableCookie = _hasUsableStoredCookie(cookie, userId);
         if (!hasUsableCookie) {
@@ -13413,6 +13606,9 @@ class _DashboardScreenState extends State<DashboardScreen>
       unawaited(_forceWriteIgUserDoc(username: currentUsername));
       await _refreshSessionCookieFromWebViewStore();
       await _refreshUsernameForBanCheckIfNeeded();
+      if (_isPlaceholderUsername(currentUsername)) {
+        unawaited(_retryUsernameUntilKnown());
+      }
       _applyUserFlags();
       if (_isBanned) return;
       _loadStoredData();
@@ -13881,7 +14077,12 @@ class _DashboardScreenState extends State<DashboardScreen>
                           else
                             _buildInfoBox(
                                 Icons.verified_user,
-                                _t('welcome', {'username': currentUsername}),
+                                _isPlaceholderUsername(currentUsername)
+                                    ? _t('welcome', {'username': ''})
+                                        .replaceAll(RegExp(r'[,，、،]\s*$'), '')
+                                        .trim()
+                                    : _t('welcome',
+                                        {'username': currentUsername}),
                                 Colors.green),
                           if (_remoteFlagsLoaded && _watchStoriesEnabled) ...[
                             const SizedBox(height: 12),
@@ -14711,6 +14912,14 @@ class _DashboardScreenState extends State<DashboardScreen>
       startProcessingUi();
     }
 
+    // Exactly one ad per analysis, shown at the start while the scan keeps
+    // running behind it, so the user never waits for an ad *and* the scan.
+    // If no rewarded ad was started above, show the interstitial now instead
+    // of after the results.
+    if (pendingRewardedAd == null && !_adsDisabled) {
+      unawaited(_showEntryInterstitialIfEligible('analysis_end'));
+    }
+
     String analysisPhase = 'analysis';
     String analysisEndpoint = '';
     try {
@@ -14934,10 +15143,6 @@ try {
           ));
           _setAnalysisProgressCap(0.985);
           await _finishProgressUi();
-          // Only one ad per analysis: skip the interstitial after a rewarded ad.
-          if (pendingRewardedAd == null) {
-            unawaited(_showEntryInterstitialIfEligible('analysis_end'));
-          }
 
           if (_justWatchedReward) {
             if (mounted) {
@@ -15053,10 +15258,6 @@ try {
             probeFollowing: nFollowing,
           );
           await _finishProgressUi();
-          // Only one ad per analysis: skip the interstitial after a rewarded ad.
-          if (pendingRewardedAd == null) {
-            unawaited(_showEntryInterstitialIfEligible('analysis_end'));
-          }
           if (_justWatchedReward) setState(() => _justWatchedReward = false);
           if (mounted)
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -15079,10 +15280,6 @@ try {
                 : DateTime.now().difference(_analysisStartedAt!),
           ));
           await _finishProgressUi();
-          // Only one ad per analysis: skip the interstitial after a rewarded ad.
-          if (pendingRewardedAd == null) {
-            unawaited(_showEntryInterstitialIfEligible('analysis_end'));
-          }
 
           if (_justWatchedReward) setState(() => _justWatchedReward = false);
           if (mounted)
@@ -15237,7 +15434,17 @@ try {
         });
       }
       if (isLoggedIn && !_isBanned && _storyTrayRefreshQueued) {
-        _queueQuickStoryTrayRefresh(delay: Duration.zero);
+        // force: the tray load requested during the analysis was deferred,
+        // so it must run now even inside the 45-minute quick-refresh gap
+        // (otherwise stories only appeared after restarting the app).
+        _queueQuickStoryTrayRefresh(force: true, delay: Duration.zero);
+      }
+      if (_hasAnalyzed && !_adsDisabled) {
+        // A finished analysis is the best moment to mention Premium (once
+        // the "data updated" snackbar has had its turn).
+        Future<void>.delayed(const Duration(seconds: 9), () {
+          if (mounted) unawaited(_maybeShowPremiumNudge(afterAnalysis: true));
+        });
       }
     }
   }
@@ -16124,6 +16331,12 @@ if (response.statusCode == 429) {
     if (userId.isEmpty || userId == 'null') {
       userId = _extractCookieValue(cookie, 'ds_user_id').trim();
     }
+    // A fresh WebView login is the newest session; forget any sessionid the
+    // app rotated for a previous session.
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_appRotatedSessionIdKey);
+    } catch (_) {}
     final String usernameRaw = (payload['username'] ?? '').toString().trim();
     final String userAgentRaw = (payload['user_agent'] ?? '').toString().trim();
     final String userAgent =
@@ -16193,7 +16406,7 @@ if (response.statusCode == 429) {
     }
 
     unawaited(_persistOwnerUsernameIfNeeded(username));
-    if (username.isEmpty) unawaited(_refreshUsernameForBanCheckIfNeeded());
+    if (username.isEmpty) unawaited(_retryUsernameUntilKnown());
     _applyUserFlags();
     if (_isBanned) return;
     _storyTrayRefreshQueued = false;
@@ -16635,12 +16848,15 @@ if (response.statusCode == 429) {
         _igWwwClaimToken = setWwwClaim;
       }
     }
+    final Map<String, String> changedCookies = <String, String>{};
     for (final String name in tracked) {
       final String nextValue = _extractCookieFromSetCookie(setCookie, name);
-      if (nextValue.isEmpty) continue;
+      // `name=""` is Instagram's delete marker; never store it as a value.
+      if (nextValue.isEmpty || nextValue == '""') continue;
       final String previous = (cookieMap[name] ?? '').trim();
       if (previous == nextValue) continue;
       cookieMap[name] = nextValue;
+      changedCookies[name] = nextValue;
       changed = true;
     }
     if (!changed || cookieMap.isEmpty) return;
@@ -16648,6 +16864,20 @@ if (response.statusCode == 429) {
     final String mergedCookie = _cookieMapToHeader(cookieMap);
     if (mergedCookie.isEmpty) return;
     savedCookie = mergedCookie;
+
+    // Keep the WebView cookie store in sync. Otherwise the next app start
+    // reads the stale cookies from the WebView, overwrites the rotated ones
+    // and Instagram rejects the old session a day or two later.
+    unawaited(_pushCookiesToWebViewStore(changedCookies));
+    final String rotatedSessionId = (changedCookies['sessionid'] ?? '').trim();
+    if (rotatedSessionId.isNotEmpty) {
+      unawaited(() async {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(_appRotatedSessionIdKey, rotatedSessionId);
+        } catch (_) {}
+      }());
+    }
     final String dsUserId = (cookieMap['ds_user_id'] ?? '').trim();
     if (dsUserId.isNotEmpty && dsUserId != 'null') {
       savedUserId = dsUserId;
@@ -18739,6 +18969,7 @@ if (response.statusCode == 429) {
 
   @override
   void dispose() {
+    _premiumNudgeTimer?.cancel();
     final Completer<void>? pendingResume = _resumeCompleter;
     _resumeCompleter = null;
     if (pendingResume != null && !pendingResume.isCompleted) {
