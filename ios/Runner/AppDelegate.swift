@@ -47,6 +47,30 @@ import google_mobile_ads
             print("[com.grkmcomert.unfollowerscurrent/cookie] host: \(host) cookies: \(cookieHeader)")
             result(cookieHeader)
           }
+        } else if call.method == "setCookies" {
+          // Writes cookies refreshed by the app's own HTTP requests back into
+          // the WebView store so both sides keep the same session.
+          let args = call.arguments as? [String: Any]
+          let cookies = args?["cookies"] as? [String: String] ?? [:]
+          let store = WKWebsiteDataStore.default().httpCookieStore
+          let group = DispatchGroup()
+          for (name, value) in cookies where !name.isEmpty && !value.isEmpty {
+            var props: [HTTPCookiePropertyKey: Any] = [
+              .name: name,
+              .value: value,
+              .domain: ".instagram.com",
+              .path: "/",
+              .secure: "TRUE",
+              .expires: Date().addingTimeInterval(365 * 24 * 60 * 60),
+            ]
+            if name == "sessionid" {
+              props[HTTPCookiePropertyKey("HttpOnly")] = "TRUE"
+            }
+            guard let cookie = HTTPCookie(properties: props) else { continue }
+            group.enter()
+            store.setCookie(cookie) { group.leave() }
+          }
+          group.notify(queue: .main) { result(true) }
         } else if call.method == "clearCookies" {
           let dataStore = WKWebsiteDataStore.default()
           dataStore.httpCookieStore.getAllCookies { cookies in

@@ -40,6 +40,8 @@ jobs:
       APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
       CERTIFICATE_PRIVATE_KEY: ${{ secrets.CERTIFICATE_PRIVATE_KEY }}
       SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+      REVENUECAT_ANDROID_API_KEY: ${{ secrets.REVENUECAT_ANDROID_API_KEY }}
+      REVENUECAT_IOS_API_KEY: ${{ secrets.REVENUECAT_IOS_API_KEY }}
     steps:
       - uses: actions/checkout@v4
 
@@ -49,6 +51,8 @@ jobs:
           for v in APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_KEY_IDENTIFIER APP_STORE_CONNECT_PRIVATE_KEY CERTIFICATE_PRIVATE_KEY SHOREBIRD_TOKEN; do
             if [ -z "${!v}" ]; then echo "::error::$v secret eksik"; missing=1; fi
           done
+          # RevenueCat crashes release builds that use a Test Store key.
+          [[ "$REVENUECAT_IOS_API_KEY" == appl_* ]] || { echo "::error::REVENUECAT_IOS_API_KEY must be a production appl_ key"; missing=1; }
           exit $missing
 
       - name: Select latest Xcode
@@ -112,7 +116,9 @@ jobs:
           shorebird release ios --confirm \
             --build-name="${{ steps.version.outputs.build_name }}" \
             --build-number="${{ steps.version.outputs.build_number }}" \
-            --export-options-plist="$HOME/export_options.plist"
+            --export-options-plist="$HOME/export_options.plist" -- \
+            --dart-define="REVENUECAT_ANDROID_API_KEY=$REVENUECAT_ANDROID_API_KEY" \
+            --dart-define="REVENUECAT_IOS_API_KEY=$REVENUECAT_IOS_API_KEY"
           ls -la build/ios/ipa
 
       - uses: actions/upload-artifact@v4

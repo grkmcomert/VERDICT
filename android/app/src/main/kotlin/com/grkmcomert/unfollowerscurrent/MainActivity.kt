@@ -30,6 +30,26 @@ class MainActivity: FlutterActivity() {
 
                     result.error("NO_COOKIE", "Cookie bulunamadı", null)
                 }
+            } else if (call.method == "setCookies") {
+                // Writes cookies refreshed by the app's own HTTP requests back
+                // into the WebView store so both sides keep the same session.
+                val url = call.argument<String>("url") ?: "https://www.instagram.com/"
+                val cookies = call.argument<Map<String, String>>("cookies") ?: emptyMap()
+                val cookieManager = CookieManager.getInstance()
+                try {
+                    for ((name, value) in cookies) {
+                        if (name.isBlank() || value.isBlank()) continue
+                        val httpOnly = if (name == "sessionid") "; HttpOnly" else ""
+                        cookieManager.setCookie(
+                            url,
+                            "$name=$value; Domain=.instagram.com; Path=/; Secure; Max-Age=31536000$httpOnly"
+                        )
+                    }
+                    cookieManager.flush()
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("SET_COOKIE_FAILED", e.message, null)
+                }
             } else if (call.method == "clearCookies") {
                 val cookieManager = CookieManager.getInstance()
                 try {
