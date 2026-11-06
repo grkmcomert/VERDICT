@@ -1,0 +1,30 @@
+name: VERDICT Shorebird Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Release, e.g. 38.0.0+38'
+        required: true
+        type: string
+      patch_number:
+        description: 'Patch number to roll back'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    env:
+      SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shorebirdtech/setup-shorebird@v1
+      - name: Roll back patch
+        run: |
+          shorebird patches rollback \
+            --release-version="${{ inputs.release_version }}" \
+            --patch-number="${{ inputs.patch_number }}"
