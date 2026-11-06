@@ -312,6 +312,18 @@ class PurchasesService {
       );
       return;
     }
+    // RevenueCat deliberately crashes release builds that use a Test Store
+    // key ("test_..."). Never let a misconfigured build key kill the app on
+    // launch; purchases stay unavailable instead.
+    if (kReleaseMode && apiKey.trim().startsWith('test_')) {
+      _setLastPurchaseError('RevenueCat test key in release build; skipped.');
+      _addDiagnosticEvent(
+        'configure',
+        'skipped: Test Store key in release build',
+        isError: true,
+      );
+      return;
+    }
 
     try {
       await Purchases.setLogLevel(kDebugMode ? LogLevel.debug : LogLevel.info);

@@ -44,6 +44,8 @@ jobs:
           bash tool/check_shorebird.sh
           [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]] || { echo 'Enter an exact release version including build number.'; exit 1; }
           test -n "$REVENUECAT_IOS_API_KEY" || { echo 'Missing REVENUECAT_IOS_API_KEY secret.'; exit 1; }
+          # A RevenueCat Test Store key (test_...) makes release builds crash on launch (Patch 7, 6 Nov 2026).
+          [[ "$REVENUECAT_IOS_API_KEY" == appl_* ]] || { echo '::error::REVENUECAT_IOS_API_KEY is not a production App Store key (must start with appl_). Use the same key as the Codemagic release.'; exit 1; }
           test -f ios/Podfile.lock || { echo 'Commit the dependency locks from the release artifact before patching.'; exit 1; }
       # Must match the release build (Codemagic build 19: Xcode 26.4.1,
       # CocoaPods 1.16.2). A different CocoaPods rewrites ios/Podfile.lock and
