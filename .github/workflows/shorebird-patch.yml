@@ -45,10 +45,26 @@ jobs:
           [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]] || { echo 'Enter an exact release version including build number.'; exit 1; }
           test -n "$REVENUECAT_IOS_API_KEY" || { echo 'Missing REVENUECAT_IOS_API_KEY secret.'; exit 1; }
           test -f ios/Podfile.lock || { echo 'Commit the dependency locks from the release artifact before patching.'; exit 1; }
-      - name: Set Latest Xcode Version
+      # Must match the release build (Codemagic build 19: Xcode 26.4.1,
+      # CocoaPods 1.16.2). A different CocoaPods rewrites ios/Podfile.lock and
+      # Shorebird then refuses to publish ("Podfile.lock is different").
+      - name: Select release Xcode version
         run: |
-          XCODE_PATH=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          XCODE_PATH=/Applications/Xcode_26.4.1.app
+          if [ ! -d "$XCODE_PATH" ]; then
+            echo '::warning::Xcode 26.4.1 not on this runner, using the newest one.'
+            XCODE_PATH=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          fi
           sudo xcode-select -s "$XCODE_PATH/Contents/Developer"
+          xcodebuild -version
+      - name: Pin CocoaPods 1.16.2
+        run: |
+          brew uninstall --ignore-dependencies cocoapods >/dev/null 2>&1 || true
+          sudo gem uninstall cocoapods -aIx >/dev/null 2>&1 || true
+          sudo gem install cocoapods -v 1.16.2 --no-document
+          hash -r
+          pod --version
+          test "$(pod --version)" = '1.16.2'
       - uses: shorebirdtech/setup-shorebird@v1
         with:
           cache: true
@@ -58,11 +74,15 @@ jobs:
           if [[ "$DRY_RUN" == 'true' ]]; then
             extra_args+=(--dry-run)
           fi
+          cp ios/Podfile.lock /tmp/release-Podfile.lock
           shorebird patch ios --no-codesign \
             --release-version="$RELEASE_VERSION" \
             --track="$PATCH_TRACK" "${extra_args[@]}" -- \
             --dart-define="REVENUECAT_ANDROID_API_KEY=$REVENUECAT_ANDROID_API_KEY" \
             --dart-define="REVENUECAT_IOS_API_KEY=$REVENUECAT_IOS_API_KEY"
+      - name: Show Podfile.lock drift (if any)
+        if: always()
+        run: diff /tmp/release-Podfile.lock ios/Podfile.lock || true
       - name: Record patch target
         run: |
           echo "Release: $RELEASE_VERSION; track: $PATCH_TRACK; dry run: $DRY_RUN" >> "$GITHUB_STEP_SUMMARY"
