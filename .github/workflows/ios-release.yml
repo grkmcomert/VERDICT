@@ -113,7 +113,7 @@ jobs:
 
       - name: Shorebird iOS release
         run: |
-          shorebird release ios --confirm \
+          shorebird release ios \
             --build-name="${{ steps.version.outputs.build_name }}" \
             --build-number="${{ steps.version.outputs.build_number }}" \
             --export-options-plist="$HOME/export_options.plist" -- \
