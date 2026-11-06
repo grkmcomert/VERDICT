@@ -1,0 +1,90 @@
+name: VERDICT Shorebird Diagnose (dry run, UUID check)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: release
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+
+jobs:
+  patch:
+    runs-on: macos-latest
+    env:
+      SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+      RELEASE_VERSION: ${{ inputs.release_version }}
+      PATCH_TRACK: staging
+      DRY_RUN: "true"
+      REVENUECAT_ANDROID_API_KEY: ${{ secrets.REVENUECAT_ANDROID_API_KEY }}
+      REVENUECAT_IOS_API_KEY: ${{ secrets.REVENUECAT_IOS_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate patch inputs
+        run: |
+          bash tool/check_shorebird.sh
+          [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]] || { echo 'Enter an exact release version including build number.'; exit 1; }
+          test -n "$REVENUECAT_IOS_API_KEY" || { echo 'Missing REVENUECAT_IOS_API_KEY secret.'; exit 1; }
+          # A RevenueCat Test Store key (test_...) makes release builds crash on launch (Patch 7, 6 Nov 2026).
+          [[ "$REVENUECAT_IOS_API_KEY" == appl_* ]] || { echo '::error::REVENUECAT_IOS_API_KEY is not a production App Store key (must start with appl_). Use the same key as the Codemagic release.'; exit 1; }
+          test -f ios/Podfile.lock || { echo 'Commit the dependency locks from the release artifact before patching.'; exit 1; }
+      # Must match the release build (Codemagic build 19: Xcode 26.4.1,
+      # CocoaPods 1.16.2). A different CocoaPods rewrites ios/Podfile.lock and
+      # Shorebird then refuses to publish ("Podfile.lock is different").
+      - name: Select release Xcode version
+        run: |
+          XCODE_PATH=/Applications/Xcode_26.4.1.app
+          if [ ! -d "$XCODE_PATH" ]; then
+            echo '::warning::Xcode 26.4.1 not on this runner, using the newest one.'
+            XCODE_PATH=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          fi
+          sudo xcode-select -s "$XCODE_PATH/Contents/Developer"
+          xcodebuild -version
+      - name: Pin CocoaPods 1.16.2
+        run: |
+          brew uninstall --ignore-dependencies cocoapods >/dev/null 2>&1 || true
+          sudo gem uninstall cocoapods -aIx >/dev/null 2>&1 || true
+          sudo gem install cocoapods -v 1.16.2 --no-document
+          hash -r
+          pod --version
+          test "$(pod --version)" = '1.16.2'
+      # Same Shorebird CLI as the 38.0.0+38 release (Codemagic build 19). Patch 7
+      # was built with the newest CLI and crashed iOS on launch (6 Nov 2026).
+      - uses: shorebirdtech/setup-shorebird@v1
+        with:
+          cache: true
+          shorebird-version: 1.6.120
+      - name: Verify Shorebird version
+        run: shorebird --version | tee /dev/stderr | grep -q "1.6.120"
+      - name: Build patch from all application Dart code
+        run: |
+          extra_args=()
+          if [[ "$DRY_RUN" == 'true' ]]; then
+            extra_args+=(--dry-run)
+          fi
+          cp ios/Podfile.lock /tmp/release-Podfile.lock
+          shorebird patch ios --no-codesign \
+            --release-version="$RELEASE_VERSION" \
+            --track="$PATCH_TRACK" "${extra_args[@]}" -- \
+            --dart-define="REVENUECAT_ANDROID_API_KEY=$REVENUECAT_ANDROID_API_KEY" \
+            --dart-define="REVENUECAT_IOS_API_KEY=$REVENUECAT_IOS_API_KEY"
+      - name: UUIDs of App/Runner binaries (installed crash log App = 87A0EEE5-8110-3BAE-B814-611BC1B4DD2A, Runner = C81481E3-59F0-3C45-B1E4-929442471ED2)
+        if: always()
+        run: |
+          for root in "$HOME" "$RUNNER_TEMP" /tmp /private/var/folders "$GITHUB_WORKSPACE"; do
+            find "$root" \( -path '*/App.framework/App' -o -path '*/Runner.app/Runner' \) -type f 2>/dev/null
+          done | sort -u | while read -r f; do
+            echo "== $f"; dwarfdump --uuid "$f" 2>/dev/null | grep arm64 || true
+          done
+          echo '== zip/xcarchive candidates'
+          find "$HOME" "$RUNNER_TEMP" /tmp /private/var/folders -maxdepth 8 -iname '*xcarchive*' 2>/dev/null | head -20
+          echo '== recent zips (release artifacts Shorebird downloaded)'
+          find "$HOME" "$RUNNER_TEMP" /tmp /private/var/folders -maxdepth 9 -name '*.zip' -mmin -90 -size +1M 2>/dev/null | head -20 | while read -r z; do
+            echo "-- $z"; unzip -l "$z" 2>/dev/null | grep -E 'App.framework/App$|Runner.app/Runner$' || true
+            d=$(mktemp -d); unzip -q "$z" -d "$d" 2>/dev/null || true
+            find "$d" \( -path '*/App.framework/App' -o -path '*/Runner.app/Runner' \) -type f | while read -r f; do echo "   $f"; dwarfdump --uuid "$f" | grep arm64 || true; done
+          done
