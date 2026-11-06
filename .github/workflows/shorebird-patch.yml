@@ -67,9 +67,14 @@ jobs:
           hash -r
           pod --version
           test "$(pod --version)" = '1.16.2'
+      # Same Shorebird CLI as the 38.0.0+38 release (Codemagic build 19). Patch 7
+      # was built with the newest CLI and crashed iOS on launch (6 Nov 2026).
       - uses: shorebirdtech/setup-shorebird@v1
         with:
           cache: true
+          shorebird-version: 1.6.120
+      - name: Verify Shorebird version
+        run: shorebird --version | tee /dev/stderr | grep -q "1.6.120"
       - name: Build patch from all application Dart code
         run: |
           extra_args=()
