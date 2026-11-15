@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<!-- App Store "Header" ve "Search Results" görselleri (VERDICT).
+     Metin yalnızca marka adı: 40 dilin hepsinde aynı görsel kullanılabilsin diye.
+     Sunucu: powershell -ExecutionPolicy Bypass -File tool\store_brand\serve.ps1  (kök = depo, port 5181)
+     ?kind=header -> pencere 1920x823, ölçek 2 => 3840x1646
+     ?kind=search -> pencere 1920x1280, ölçek 2 => 3840x2560  (&shots=a.png,b.png  tool/store_brand/shots/ altında) -->
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@800;900&display=swap" rel="stylesheet">
+<style>
+  :root { --purple: #833AB4; --pink: #C13584; --orange: #FBAA47; --bg: #121212; }
+  html, body { margin: 0; overflow: hidden; }
+  body { width: 1920px; position: relative; background: var(--bg); color: #fff; font-family: 'Montserrat', sans-serif; }
+  body.header { height: 823px; } body.search { height: 1280px; }
+  .glow { position: absolute; border-radius: 50%; filter: blur(110px); opacity: .55; }
+  .brand { display: flex; align-items: center; gap: 56px; }
+  .icon { width: 300px; height: 300px; border-radius: 68px; box-shadow: 0 30px 80px rgba(193,53,132,.45), 0 0 0 2px rgba(255,255,255,.08); }
+  .word { font-weight: 900; font-size: 210px; line-height: 1; letter-spacing: .06em; }
+  .bar { height: 14px; border-radius: 7px; margin-top: 26px; background: linear-gradient(90deg, var(--purple), var(--pink), var(--orange)); }
+  .h-wrap { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+  /* dekor: profil balonları (metinsiz) */
+  .av { position: absolute; width: 120px; height: 120px; border-radius: 50%; background: #1f1f24; border: 3px solid rgba(255,255,255,.1); display: flex; align-items: flex-end; justify-content: center; overflow: hidden; }
+  .av::before { content: ''; position: absolute; top: 24px; left: 50%; width: 40px; height: 40px; margin-left: -20px; border-radius: 50%; background: #3a3a44; }
+  .av::after { content: ''; position: absolute; bottom: -26px; left: 50%; width: 84px; height: 60px; margin-left: -42px; border-radius: 50%; background: #3a3a44; }
+  .badge { position: absolute; right: -6px; bottom: -6px; width: 46px; height: 46px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font: 900 26px/1 sans-serif; color: #fff; border: 4px solid var(--bg); z-index: 2; }
+  .wrapav { position: absolute; width: 120px; height: 120px; }
+  .wrapav .av { left: 0; top: 0; }
+  .ok { background: linear-gradient(135deg, var(--purple), var(--pink)); }
+  .no { background: linear-gradient(135deg, var(--pink), var(--orange)); }
+  .shot { position: absolute; width: 470px; border-radius: 40px; box-shadow: 0 30px 80px rgba(0,0,0,.6), 0 0 0 2px rgba(255,255,255,.06); }
+</style></head>
+<body>
+<script>
+const qs = new URLSearchParams(location.search);
+const kind = qs.get('kind') === 'search' ? 'search' : 'header';
+document.body.className = kind;
+const glow = (x, y, s, c) => `<div class="glow" style="left:${x}px;top:${y}px;width:${s}px;height:${s}px;background:${c}"></div>`;
+const av = (x, y, ok) => `<div class="wrapav" style="left:${x}px;top:${y}px"><div class="av"></div><div class="badge ${ok ? 'ok' : 'no'}">${ok ? '✓' : '✕'}</div></div>`;
+if (kind === 'header') {
+  document.body.insertAdjacentHTML('beforeend', glow(-100, -200, 700, 'var(--purple)') + glow(1450, 300, 700, 'var(--orange)') + glow(700, 450, 600, 'var(--pink)')
+    + av(60, 110, true) + av(30, 350, false) + av(90, 590, true) + av(1740, 110, false) + av(1770, 350, true) + av(1710, 590, true)
+    + `<div class="h-wrap"><div class="brand"><img class="icon" src="../../assets/icon/app_icon.png"><div><div class="word">VERDICT</div><div class="bar"></div></div></div></div>`);
+} else {
+  const shots = (qs.get('shots') || '').split(',').filter(Boolean);
+  document.body.insertAdjacentHTML('beforeend', glow(-150, 600, 800, 'var(--purple)') + glow(900, -200, 700, 'var(--pink)') + glow(1300, 800, 700, 'var(--orange)')
+    + `<div style="position:absolute;left:140px;top:50%;transform:translateY(-50%)"><img class="icon" src="../../assets/icon/app_icon.png" style="width:260px;height:260px;border-radius:58px"><div class="word" style="font-size:150px;margin-top:50px">VERDICT</div><div class="bar" style="width:640px"></div></div>`
+    + (shots[0] ? `<img class="shot" src="shots/${shots[0]}" style="left:1010px;top:160px;transform:rotate(-4deg)">` : '')
+    + (shots[1] ? `<img class="shot" src="shots/${shots[1]}" style="left:1380px;top:100px;transform:rotate(4deg)">` : ''));
+}
+Promise.all([...document.images].map(i => i.complete ? 1 : new Promise(r => { i.onload = i.onerror = r; }))).then(() => document.fonts.ready).then(() => document.title = 'ready');
+</script>
+</body></html>
