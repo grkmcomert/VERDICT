@@ -2702,6 +2702,11 @@ class _DashboardScreenState extends State<DashboardScreen>
     final Set<String> leftFollowing = oldG.difference(newG);
     final Set<String> newFollowingSet = newG.difference(oldG);
 
+    final Map<String, String> nonFollowersLocal = <String, String>{};
+    nFollowing.forEach((u, img) {
+      if (!nFollowers.containsKey(u)) nonFollowersLocal[u] = img;
+    });
+
     Map<String, String> newFollowersMapLocal = {};
     int leftFollowersCount = 0;
     int newFollowersCount = 0;
@@ -2755,6 +2760,10 @@ class _DashboardScreenState extends State<DashboardScreen>
         unfollowersMap = storedUnfollowers;
         leftFollowingMap = storedLeftFollowing;
         newFollowersMap = newFollowersMapLocal;
+        nonFollowersMap = nonFollowersLocal;
+        // Without this the counters stay at 0 after a fast-diff analysis
+        // (_syncCountsForUi zeroes everything while _hasAnalyzed is false).
+        _hasAnalyzed = true;
         badges['left_followers'] =
             (badges['left_followers'] ?? 0) + leftFollowersCount;
         badges['new_followers'] =
@@ -2770,6 +2779,8 @@ class _DashboardScreenState extends State<DashboardScreen>
       unfollowersMap = storedUnfollowers;
       leftFollowingMap = storedLeftFollowing;
       newFollowersMap = newFollowersMapLocal;
+      nonFollowersMap = nonFollowersLocal;
+      _hasAnalyzed = true;
     }
 
     final realNow = await _getNetworkTime();
@@ -2812,6 +2823,13 @@ class _DashboardScreenState extends State<DashboardScreen>
   bool _justWatchedReward = false;
   DateTime? _lastEntryInterstitialShown;
   bool _fetchChunkStopRequested = false;
+  // True when the rewarded ad was closed without a reward and that is why the
+  // running analysis is being abandoned (as opposed to a chunk-limit stop).
+  bool _analysisAbortedByAd = false;
+  // Chunked fetch resume used to throw away every page fetched before the
+  // stop (the maps are local to _refreshData), so a 1000+ account could never
+  // finish. Keep it off until the partial maps are persisted as well.
+  static const bool _enableFetchChunkResume = false;
 
   static const int _entryInterstitialMinIntervalSeconds = 180;
   static const int _entryInterstitialMaxDailyLimit = 3;
@@ -3005,7 +3023,10 @@ class _DashboardScreenState extends State<DashboardScreen>
   static const Duration _igSafetyCooldown429Fallback = Duration(minutes: 60);
   static const Duration _igVerificationPromptCooldown = Duration(minutes: 3);
   static const Duration _analysisSafetyMinGap = Duration.zero;
-  static const Duration _analysisCooldown = Duration(hours: 30);
+  // No waiting time between analyses any more. Access is decided by the free
+  // analysis right plus Premium (see _hasPremiumAccess), not by a timer.
+  static const Duration _analysisCooldown = Duration.zero;
+  static const String _freeAnalysisUsedKey = 'free_analysis_used';
   static const Duration _storyGateCooldown = Duration(hours: 24);
   static const Duration _deltaForceFullInterval = Duration(hours: 48);
   static const Duration _firestoreAuthTimeout = Duration(seconds: 12);
@@ -9794,6 +9815,107 @@ class _DashboardScreenState extends State<DashboardScreen>
     return _startPremiumPurchaseFlow();
   }
 
+  // ---- Premium gate -------------------------------------------------------
+  // Every account gets ONE free analysis. After that, new analyses need
+  // Premium, and the "Not Following Back" / "Lost Followers" sections are
+  // Premium only. Admin (owner) accounts always have full access.
+  bool get _hasPremiumAccess =>
+      _isPremium || PurchasesService.instance.isPremium.value || _isAdminUser;
+
+  bool _isPremiumSection(String titleKey) =>
+      titleKey == 'non_followers' || titleKey == 'left_followers';
+
+  bool _isSectionLocked(String titleKey) =>
+      _isPremiumSection(titleKey) && !_hasPremiumAccess;
+
+  bool _freeAnalysisUsed(SharedPreferences prefs, {String? userId}) {
+    if (prefs.getBool(_accountScopedKey(_freeAnalysisUsedKey, userId: userId)) ==
+        true) {
+      return true;
+    }
+    // Accounts that were analysed by an older build have had their free one.
+    return prefs.getInt(_accountScopedKey('last_update_time', userId: userId)) !=
+        null;
+  }
+
+  Future<bool> _showPremiumGateDialog({
+    required String titleTr,
+    required String titleEn,
+    required String bodyTr,
+    required String bodyEn,
+  }) async {
+    if (!mounted) return false;
+    final bool? goPremium = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: isDarkMode ? const Color(0xFF1A1A1A) : Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Row(
+          children: <Widget>[
+            Icon(Icons.workspace_premium_rounded,
+                color: Colors.amber.shade600, size: 24),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                localizeTrEn(_lang, titleTr, titleEn),
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 16,
+                  color: isDarkMode ? Colors.white : Colors.black,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          localizeTrEn(_lang, bodyTr, bodyEn),
+          style: TextStyle(
+            color: isDarkMode ? Colors.white70 : Colors.black87,
+            height: 1.35,
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(_t('cancel'))),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF833AB4),
+                foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(localizeTrEn(_lang, "Premium'a geç", 'Go Premium')),
+          ),
+        ],
+      ),
+    );
+    if (goPremium != true) return false;
+    return _startPremiumPurchaseFlow();
+  }
+
+  Future<bool> _showFreeAnalysisExhaustedDialog() {
+    _logFirebaseDiagnostic('purchase', 'free analysis exhausted dialog shown');
+    return _showPremiumGateDialog(
+      titleTr: 'Ücretsiz analiz hakkın bitti',
+      titleEn: 'Your free analysis is used up',
+      bodyTr:
+          "Her hesap için 1 ücretsiz analiz hakkı var ve bu hesapta kullanıldı. Yeni analiz yapmak için Premium gerekiyor. Premium'da bekleme süresi ve reklam yok.",
+      bodyEn:
+          'Every account gets 1 free analysis and this account has used it. A new analysis needs Premium. Premium has no waiting time and no ads.',
+    );
+  }
+
+  Future<bool> _showPremiumSectionDialog() {
+    _logFirebaseDiagnostic('purchase', 'premium section dialog shown');
+    return _showPremiumGateDialog(
+      titleTr: "Bu bölüm Premium'a özel",
+      titleEn: 'This section is Premium only',
+      bodyTr:
+          "Geri takip etmeyenleri ve takibi bırakanları görmek için Premium gerekiyor. Premium'da reklam ve bekleme süresi de yok.",
+      bodyEn:
+          'Seeing who does not follow you back and who unfollowed you needs Premium. Premium also removes ads and waiting time.',
+    );
+  }
+
   // ---- Premium nudges -----------------------------------------------------
   // Short, rotating reminders while the user browses the app. Throttled so
   // they never feel spammy: at most once per 2 hours and 4 times a day, and
@@ -9842,8 +9964,8 @@ class _DashboardScreenState extends State<DashboardScreen>
         'Premium has no ads: start an analysis and get results instantly.',
       ],
       <String>[
-        "30 saatlik bekleme süresi Premium'da yok. İstediğin an analiz et.",
-        'No 30-hour wait with Premium. Analyze whenever you want.',
+        "Ücretsiz analiz hakkı hesap başına 1 tane. Premium'la istediğin an analiz et.",
+        'Free analysis is limited to 1 per account. With Premium, analyze whenever you want.',
       ],
       <String>[
         'Hikayeleri reklam izlemeden aç: Premium bunu da kapsıyor.',
@@ -14285,7 +14407,8 @@ class _DashboardScreenState extends State<DashboardScreen>
     final String title = titleKey == 'remove_ads_and_limits'
         ? _premiumCardTitle()
         : _t(titleKey, {'username': currentUsername});
-    int badgeCount = badges[titleKey] ?? 0;
+    final bool locked = _isSectionLocked(titleKey);
+    int badgeCount = locked ? 0 : (badges[titleKey] ?? 0);
     final Widget iconNode = iconWidget ?? Icon(icon, color: color, size: 35);
 
     return GestureDetector(
@@ -14331,6 +14454,10 @@ class _DashboardScreenState extends State<DashboardScreen>
         } else if (titleKey == 'remove_ads_and_limits') {
           _logFirebaseDiagnostic('purchase', 'premium card tapped');
           await _showPremiumCardPurchaseDialog();
+        } else if (_isSectionLocked(titleKey)) {
+          _logFirebaseDiagnostic(
+              'purchase', 'locked section tapped key=$titleKey');
+          await _showPremiumSectionDialog();
         } else {
           Map<String, String> targetMap = followersMap;
           if (titleKey == 'following') targetMap = followingMap;
@@ -14408,7 +14535,10 @@ class _DashboardScreenState extends State<DashboardScreen>
                   ),
                 ),
               ],
-              if (showCount)
+              if (showCount && locked)
+                Icon(Icons.lock_rounded,
+                    color: Colors.amber.shade600, size: 26),
+              if (showCount && !locked)
                 Text(count,
                     style: TextStyle(
                         fontSize: 24,
@@ -14737,9 +14867,23 @@ class _DashboardScreenState extends State<DashboardScreen>
       pendingRewardedAd = adFuture;
       unawaited(adFuture.then((adResult) {
         if (adResult["status"] == false && _isUserCausedAdFailure(adResult)) {
+          _analysisAbortedByAd = true;
           _fetchChunkStopRequested = true;
         }
       }));
+    }
+
+    void showAdAbortedMessage() {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(localizeTrEn(
+          _lang,
+          'Analiz için reklamın sonuna kadar izlenmesi gerekiyor. Reklam ödül verilmeden kapandı, lütfen tekrar dene.',
+          'The ad has to be watched to the end for the analysis. It closed before the reward was granted, please try again.',
+        )),
+        backgroundColor: Colors.orange.shade700,
+        duration: const Duration(seconds: 5),
+      ));
     }
 
     Future<bool> awaitRewardedAdGate() async {
@@ -14751,10 +14895,31 @@ class _DashboardScreenState extends State<DashboardScreen>
         if (adError.isNotEmpty) _setGoogleAdWarning(adError);
         if (_isUserCausedAdFailure(adResult)) {
           stopProcessingUi();
+          showAdAbortedMessage();
           return false;
         }
       }
       return true;
+    }
+
+    // Called when a fetch phase stopped early. Never leave the user with a
+    // silent "nothing happened": say why the analysis did not finish.
+    void abortAfterFetchStop() {
+      stopProcessingUi();
+      if (_analysisAbortedByAd) {
+        showAdAbortedMessage();
+        return;
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(localizeTrEn(
+          _lang,
+          'Analiz yarıda kesildi. Lütfen tekrar dene.',
+          'The analysis was interrupted. Please try again.',
+        )),
+        backgroundColor: Colors.orange.shade700,
+        duration: const Duration(seconds: 5),
+      ));
     }
 
     final prefs = await SharedPreferences.getInstance();
@@ -14762,7 +14927,15 @@ class _DashboardScreenState extends State<DashboardScreen>
     String cookie = (savedCookie ?? '').trim();
     String userId = (savedUserId ?? '').trim();
     _fetchChunkStopRequested = false;
+    _analysisAbortedByAd = false;
     _justWatchedReward = false;
+    if (!_enableFetchChunkResume) {
+      // Drop cursors saved by older builds so a new scan never starts in the
+      // middle of the list with an empty map.
+      try {
+        await _clearFetchCursorState(prefs, userId: _currentAccountUserId());
+      } catch (_) {}
+    }
     if (userId.isEmpty && cookie.isNotEmpty) {
       userId = _extractCookieValue(cookie, 'ds_user_id').trim();
       if (userId.isNotEmpty) {
@@ -14795,6 +14968,13 @@ class _DashboardScreenState extends State<DashboardScreen>
       }
       _scheduleIgVerificationGuide('session_invalid');
       return;
+    }
+    // One free analysis per account. After that a new analysis needs Premium,
+    // and the user is told right here why nothing is starting.
+    if (!_hasPremiumAccess && _freeAnalysisUsed(prefs, userId: userId)) {
+      stopProcessingUi();
+      final bool unlocked = await _showFreeAnalysisExhaustedDialog();
+      if (!unlocked) return;
     }
     final String uaToUse = _resolveUserAgent();
     _storyTrayRefreshQueued = _watchStoriesEnabled;
@@ -14918,6 +15098,15 @@ class _DashboardScreenState extends State<DashboardScreen>
     // of after the results.
     if (pendingRewardedAd == null && !_adsDisabled) {
       unawaited(_showEntryInterstitialIfEligible('analysis_end'));
+    }
+
+    bool freeAnalysisSpentNow = false;
+    Future<void> spendFreeAnalysis() async {
+      try {
+        await _setAccountPrefBool(prefs, _freeAnalysisUsedKey, true,
+            userId: userId);
+      } catch (_) {}
+      if (!_hasPremiumAccess) freeAnalysisSpentNow = true;
     }
 
     String analysisPhase = 'analysis';
@@ -15121,6 +15310,7 @@ try {
           await _setAccountPrefInt(
               prefs, 'last_update_time', realNow.millisecondsSinceEpoch,
               userId: userId);
+          await spendFreeAnalysis();
           await _loadStoredData();
           if (mounted) {
             setState(() {
@@ -15186,7 +15376,7 @@ try {
             _setAnalysisProgressCap(baseProgress + (fraction * followersSpan));
           });
       if (_fetchChunkStopRequested) {
-        stopProcessingUi();
+        abortAfterFetchStop();
         return;
       }
       _setAnalysisProgressCap(
@@ -15211,7 +15401,7 @@ try {
                 followingStart + (fraction * followingSpan));
           });
       if (_fetchChunkStopRequested) {
-        stopProcessingUi();
+        abortAfterFetchStop();
         return;
       }
       _setAnalysisProgressCap(0.92);
@@ -15250,6 +15440,7 @@ try {
             followingTotal: tFollowing)) {
           await _applyFastSnapshotDiff(
               prefs: prefs, nFollowers: nFollowers, nFollowing: nFollowing);
+          await spendFreeAnalysis();
           await _persistFastNoChangeSnapshot(
             prefs,
             followersTotal: tFollowers,
@@ -15265,6 +15456,7 @@ try {
                 backgroundColor: Colors.green));
         } else {
           await _processData(nFollowers, nFollowing);
+          await spendFreeAnalysis();
           await _persistFullAnalysisSnapshot(
             prefs,
             followersTotal: tFollowers,
@@ -15288,7 +15480,13 @@ try {
                 backgroundColor: Colors.green));
         }
       } else {
-        if (tFollowers == 0 && tFollowing == 0) {
+        // Empty result with unknown totals (user_info throttled or without
+        // counts) is not a success: it used to show a green "data updated"
+        // snackbar while nothing was written.
+        final bool totalsKnown = info['_user_info_fallback'] == null &&
+            info.containsKey('follower_count') &&
+            info.containsKey('following_count');
+        if (tFollowers == 0 && tFollowing == 0 && totalsKnown) {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                 content: Text(_t('data_updated')),
@@ -15432,6 +15630,38 @@ try {
           _analysisStartedAt = null;
           _progressValue = _progressTarget.clamp(0.0, 1.0);
         });
+      }
+      if (freeAnalysisSpentNow && mounted) {
+        // Tell the user right away that the free analysis is gone, instead of
+        // letting them find out on the next attempt.
+        _logFirebaseDiagnostic('purchase', 'free analysis spent notice shown');
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 9),
+          backgroundColor: const Color(0xFF2B1F00),
+          content: Row(
+            children: <Widget>[
+              Icon(Icons.workspace_premium_rounded,
+                  color: Colors.amber.shade400, size: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  localizeTrEn(
+                    _lang,
+                    "Ücretsiz analiz hakkını kullandın. Yeni analiz için Premium gerekiyor.",
+                    'You used your free analysis. A new analysis needs Premium.',
+                  ),
+                  style: const TextStyle(color: Colors.white),
+                ),
+              ),
+            ],
+          ),
+          action: SnackBarAction(
+            label: 'PREMIUM',
+            textColor: Colors.amber.shade400,
+            onPressed: () => unawaited(_showPremiumCardPurchaseDialog()),
+          ),
+        ));
       }
       if (isLoggedIn && !_isBanned && _storyTrayRefreshQueued) {
         // force: the tray load requested during the analysis was deferred,
@@ -16047,17 +16277,19 @@ if (response.statusCode == 429) {
         savedCursorState?['type']?.toString().trim();
     final String? savedCursor = savedCursorState?['cursor']?.toString().trim();
 
-    String? nextMaxId =
-        savedCursorType == type && savedCursor != null && savedCursor.isNotEmpty
-            ? savedCursor
-            : null;
+    String? nextMaxId = _enableFetchChunkResume &&
+            savedCursorType == type &&
+            savedCursor != null &&
+            savedCursor.isNotEmpty
+        ? savedCursor
+        : null;
     bool hasNext = true;
     int currentCount = targetMap.length;
     String? terminalError;
     final int expected = max(1, totalExpected);
     final double requiredCoverageRatio = _requiredCoverageRatio(expected);
     final int sessionStartCount = currentCount;
-    final bool applyChunkLimit = maxPages == null;
+    final bool applyChunkLimit = _enableFetchChunkResume && maxPages == null;
     const int sessionChunkLimit = 1000;
     final int longWaitIntervalPages =
         max(2, ((3 + _storyRand.nextInt(2)) * 3) ~/ 4);
@@ -16114,6 +16346,12 @@ if (response.statusCode == 429) {
     while (hasNext) {
       pageIndex++;
       if (pageLimit != null && pageIndex > pageLimit) break;
+      // The ad was closed without a reward, so the result will be discarded
+      // anyway. Stop hitting Instagram instead of fetching for minutes.
+      if (_analysisAbortedByAd) {
+        hasNext = false;
+        break;
+      }
 
       // Stable request base
       const String base = "https://www.instagram.com/api/v1/";
