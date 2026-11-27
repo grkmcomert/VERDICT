@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Exact installed Shorebird release, e.g. 38.0.0+123'
+        description: 'Exact installed Shorebird release, e.g. 38.0.1+39'
         required: true
         type: string
       track:
@@ -47,34 +47,27 @@ jobs:
           # A RevenueCat Test Store key (test_...) makes release builds crash on launch (Patch 7, 6 Nov 2026).
           [[ "$REVENUECAT_IOS_API_KEY" == appl_* ]] || { echo '::error::REVENUECAT_IOS_API_KEY is not a production App Store key (must start with appl_). Use the same key as the Codemagic release.'; exit 1; }
           test -f ios/Podfile.lock || { echo 'Commit the dependency locks from the release artifact before patching.'; exit 1; }
-      # Must match the release build (Codemagic build 19: Xcode 26.4.1,
-      # CocoaPods 1.16.2). A different CocoaPods rewrites ios/Podfile.lock and
-      # Shorebird then refuses to publish ("Podfile.lock is different").
+      # Match the toolchain used by the 38.0.1+39 App Store release.
       - name: Select release Xcode version
         run: |
-          XCODE_PATH=/Applications/Xcode_26.4.1.app
-          if [ ! -d "$XCODE_PATH" ]; then
-            echo '::warning::Xcode 26.4.1 not on this runner, using the newest one.'
-            XCODE_PATH=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
-          fi
-          sudo xcode-select -s "$XCODE_PATH/Contents/Developer"
+          sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
           xcodebuild -version
-      - name: Pin CocoaPods 1.16.2
+      - name: Pin CocoaPods to the release lockfile
         run: |
-          brew uninstall --ignore-dependencies cocoapods >/dev/null 2>&1 || true
-          sudo gem uninstall cocoapods -aIx >/dev/null 2>&1 || true
-          sudo gem install cocoapods -v 1.16.2 --no-document
-          hash -r
-          pod --version
-          test "$(pod --version)" = '1.16.2'
-      # Same Shorebird CLI as the 38.0.0+38 release (Codemagic build 19). Patch 7
-      # was built with the newest CLI and crashed iOS on launch (6 Nov 2026).
+          POD_VERSION=$(sed -n 's/^COCOAPODS: //p' ios/Podfile.lock)
+          test -n "$POD_VERSION"
+          if [[ "$(pod --version 2>/dev/null)" != "$POD_VERSION" ]]; then
+            brew uninstall --ignore-dependencies cocoapods >/dev/null 2>&1 || true
+            sudo gem install cocoapods -v "$POD_VERSION" --no-document
+            hash -r
+          fi
+          test "$(pod --version)" = "$POD_VERSION"
       - uses: shorebirdtech/setup-shorebird@v1
         with:
           cache: true
-          shorebird-version: 1.6.120
-      - name: Verify Shorebird version
-        run: shorebird --version | tee /dev/stderr | grep -q "1.6.120"
+          shorebird-version: 1.6.138
+      - name: Verify Shorebird release
+        run: shorebird releases info --release-version="$RELEASE_VERSION"
       - name: Build patch from all application Dart code
         run: |
           extra_args=()

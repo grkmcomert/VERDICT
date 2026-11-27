@@ -2663,8 +2663,9 @@ class _DashboardScreenState extends State<DashboardScreen>
   final http.Client _httpClient = http.Client();
   String? _sessionAppUserAgent;
 
-  Duration? _remainingToNextAnalysis;
-  Timer? _countdownTimer;
+  bool _analysisRequestInFlight = false;
+  bool _freeAnalysisUsed = false;
+  bool _showingFreeAnalysis = false;
   Timer? _legalHoldTimer;
   Timer? _consentWatchTimer;
   Timer? _bannerRetryTimer;
@@ -2771,21 +2772,6 @@ class _DashboardScreenState extends State<DashboardScreen>
       leftFollowingMap = storedLeftFollowing;
       newFollowersMap = newFollowersMapLocal;
     }
-
-    final realNow = await _getNetworkTime();
-    final int currentWindowCount = _analysisWindowCount(prefs, realNow) + 1;
-    await _setAccountPrefInt(
-      prefs,
-      _analysisWindowCountKey,
-      currentWindowCount,
-      userId: accountUserId,
-    );
-    await _setAccountPrefInt(
-      prefs,
-      'last_update_time',
-      realNow.millisecondsSinceEpoch,
-      userId: accountUserId,
-    );
 
     unawaited(TelemetryService.instance.recordAnalysisCompleted(
       followersCount: nFollowers.length,
@@ -3004,19 +2990,16 @@ class _DashboardScreenState extends State<DashboardScreen>
   static const Duration _igSafetyCooldownMax = Duration(hours: 6);
   static const Duration _igSafetyCooldown429Fallback = Duration(minutes: 60);
   static const Duration _igVerificationPromptCooldown = Duration(minutes: 3);
-  static const Duration _analysisSafetyMinGap = Duration.zero;
-  static const Duration _analysisCooldown = Duration(hours: 30);
   static const Duration _storyGateCooldown = Duration(hours: 24);
   static const Duration _deltaForceFullInterval = Duration(hours: 48);
   static const Duration _firestoreAuthTimeout = Duration(seconds: 12);
   static const Duration _firestoreRestTimeout = Duration(seconds: 12);
   static const int _deltaProbeMaxPages = 1;
   static const int _deltaSignatureSampleSize = 140;
-  static const String _networkTimeOffsetKey = 'network_time_offset_ms';
   static const String _analysisSnapshotVersionKey =
       'analysis_snapshot_version_v2';
   static const String _analysisSnapshotVersionValue = 'v2';
-  static const String _analysisWindowCountKey = 'analysis_window_count';
+  static const String _freeAnalysisAtKey = 'free_analysis_at';
   static const String _storyWindowCountKey = 'story_window_count';
   static const String _storyLastViewTimeKey = 'story_last_view_time_ms';
   static const String _photoWindowCountKey = 'photo_window_count';
@@ -3031,14 +3014,12 @@ class _DashboardScreenState extends State<DashboardScreen>
   static const String _analysisBaselineFollowingSigKey =
       'analysis_baseline_following_sig_v2';
   static const String _analysisLastFullScanMsKey = 'analysis_last_full_scan_ms';
-  int? _networkTimeOffsetMs;
 
   Future<void> _igRequestChain = Future.value();
   DateTime? _igLastIgRequestAt;
   DateTime? _igSafetyCooldownUntil;
   int _igRiskSignalCount = 0;
   DateTime? _igLastRiskSignalAt;
-  DateTime? _lastAnalysisRequestAt;
 
   final Random _storyRand = Random();
   String _rateUrlAndroid = "";
@@ -3245,15 +3226,17 @@ class _DashboardScreenState extends State<DashboardScreen>
       'watch_ad': 'REKLAM İZLE VE ANALİZİ BAŞLAT',
       'start_analysis': 'ANALİZİ BAŞLAT',
       'start_analysis_question': 'Analiz başlatılsın mı?',
-      'premium_required_title': 'Premium gerekli',
-      'premium_required_description':
-          'Bu analiz için Premium gereklidir. Reklam destek limiti doldu. Lütfen Premium\'a yükseltin.',
+      'free_analysis_available': 'Bu hesapta 1 ücretsiz analiz hakkın var.',
+      'premium_analysis_required':
+          'Bu hesabın ücretsiz analiz hakkı kullanıldı. Yeni analizler için Premium gerekiyor.',
+      'premium_lists_required':
+          'Seni takip etmeyenleri ve takipten çıkanları görmek için Premium gerekiyor.',
       'buy_premium': 'PREMIUM AL',
       'premium_main_description':
-          'Tüm reklamları kaldırın, bekleme sürelerini ortadan kaldırın ve sınırsız analiz yapın.',
+          'Sınırsız analiz yapın, takipten çıkanları ve sizi takip etmeyenleri görün.',
       'premium_benefits_title': 'Premium avantajları',
       'premium_benefit_no_ads': 'Reklamlar tamamen kaldırılır.',
-      'premium_benefit_fast': 'Bekleme süreleri kapanır ve akış hızlanır.',
+      'premium_lists_benefit': 'Takipten çıkanlara ve seni takip etmeyenlere erişim.',
       'premium_benefit_unlimited':
           'Sınırsız analiz ve tüm özelliklere tam erişim.',
       'remove_ads_and_limits_subtitle':
@@ -3269,7 +3252,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       'subscription_subscribe': 'ABONE OL',
       'clear_data_title': 'Veri Sıfırlama',
       'clear_data_content':
-          'Tüm yerel veriler ve oturum bilgileri silinecektir. Emin misiniz?',
+          'Analiz geçmişi ve oturum verileri silinecek. Ücretsiz analiz hakkının kullanım durumu saklanacak.',
       'cancel': 'İPTAL',
       'delete': 'SİL',
       'error_title': 'HATA',
@@ -3376,15 +3359,17 @@ class _DashboardScreenState extends State<DashboardScreen>
       'watch_ad': 'WATCH AD AND START ANALYSIS',
       'start_analysis': 'START ANALYSIS',
       'start_analysis_question': 'Start analysis?',
-      'premium_required_title': 'Premium required',
-      'premium_required_description':
-          'This analysis requires Premium. The ad support limit has ended. Please upgrade to Premium.',
+      'free_analysis_available': 'This account has 1 free analysis.',
+      'premium_analysis_required':
+          'This account has used its free analysis. Premium is required for new analyses.',
+      'premium_lists_required':
+          'Premium is required to see non-followers and unfollowers.',
       'buy_premium': 'BUY PREMIUM',
       'premium_main_description':
-          'Remove all ads, eliminate wait times, and perform unlimited analysis.',
+          'Run unlimited analyses and see who unfollowed you or doesn’t follow you back.',
       'premium_benefits_title': 'Premium benefits',
       'premium_benefit_no_ads': 'Ads completely removed.',
-      'premium_benefit_fast': 'Wait times eliminated and speed increased.',
+      'premium_lists_benefit': 'Access to unfollowers and non-followers.',
       'premium_benefit_unlimited':
           'Unlimited analysis with full access to all features.',
       'remove_ads_and_limits_subtitle': 'Remove Ads & Wait Times',
@@ -3399,7 +3384,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       'subscription_subscribe': 'SUBSCRIBE',
       'clear_data_title': 'Reset App Data',
       'clear_data_content':
-          'This will wipe all local data and session cookies. Are you sure?',
+          'Analysis history and session data will be deleted. Free analysis usage will be kept.',
       'cancel': 'CANCEL',
       'delete': 'DELETE',
       'error_title': 'Error',
@@ -7237,10 +7222,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       return;
     }
     final String username = _normalizeUserKey(currentUsername);
-    // Owner account: always exempt from bans and the ad/paywall gate,
-    // independent of Firebase Remote Config (removeadsfor/bannedusers), so
-    // testing this app on the owner's own account is never blocked by the
-    // 30-hour analysis cooldown / rewarded-ad / premium-purchase prompts.
+    // Keep the owner's ad and ban exemptions independent of Remote Config.
     final bool isOwner = username == 'grkmcomert';
     final bool banned = !isOwner && _bannedUsers.contains(username);
     final bool admin = isOwner || _removeAdsUsers.contains(username);
@@ -8924,105 +8906,6 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
   }
 
-  Future<DateTime> _getEstimatedNetworkTime() async {
-    if (_networkTimeOffsetMs != null) {
-      return DateTime.now().add(Duration(milliseconds: _networkTimeOffsetMs!));
-    }
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final int? offsetMs =
-          prefs.getInt(_accountScopedKey(_networkTimeOffsetKey));
-      if (offsetMs != null) {
-        _networkTimeOffsetMs = offsetMs;
-        return DateTime.now().add(Duration(milliseconds: offsetMs));
-      }
-    } catch (_) {}
-    return DateTime.now();
-  }
-
-  Future<DateTime> _getNetworkTime() async {
-    try {
-      final response = await http
-          .head(Uri.parse(_privacyPolicySourceUrl))
-          .timeout(const Duration(seconds: 2));
-      final String? dateHeader = response.headers['date'];
-      if (dateHeader != null) {
-        final DateTime networkTime = HttpDate.parse(dateHeader).toLocal();
-        final DateTime localNow = DateTime.now();
-        final int offsetMs = networkTime.difference(localNow).inMilliseconds;
-        _networkTimeOffsetMs = offsetMs;
-        try {
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setInt(
-              _accountScopedKey(_networkTimeOffsetKey), offsetMs);
-        } catch (_) {}
-        return networkTime;
-      }
-    } catch (_) {}
-    return DateTime.now();
-  }
-
-  void _refreshNetworkTimeOffset() {
-    _getNetworkTime();
-  }
-
-  Future<void> _startCountdownFromStoredTime() async {
-    _cancelCountdown();
-    final prefs = await SharedPreferences.getInstance();
-    final int? lastMs = prefs.getInt(_accountScopedKey('last_update_time'));
-    if (lastMs == null) {
-      if (mounted)
-        setState(() {
-          _remainingToNextAnalysis = null;
-        });
-      return;
-    }
-
-    final DateTime last = DateTime.fromMillisecondsSinceEpoch(lastMs);
-    try {
-      final DateTime now = await _getEstimatedNetworkTime();
-      _refreshNetworkTimeOffset();
-      Duration remaining = _analysisCooldown - now.difference(last);
-      if (remaining <= Duration.zero) {
-        if (mounted)
-          setState(() {
-            _remainingToNextAnalysis = null;
-          });
-        return;
-      }
-
-      if (mounted)
-        setState(() {
-          _remainingToNextAnalysis = remaining;
-        });
-
-      _countdownTimer = Timer.periodic(const Duration(seconds: 1), (t) {
-        if (!mounted) return;
-        setState(() {
-          _remainingToNextAnalysis =
-              (_remainingToNextAnalysis ?? Duration.zero) -
-                  const Duration(seconds: 1);
-          if ((_remainingToNextAnalysis ?? Duration.zero) <= Duration.zero) {
-            _remainingToNextAnalysis = null;
-            _cancelCountdown();
-          }
-        });
-      });
-    } catch (_) {
-      if (mounted)
-        setState(() {
-          _remainingToNextAnalysis = null;
-        });
-    }
-  }
-
-  void _cancelCountdown() {
-    try {
-      _countdownTimer?.cancel();
-    } catch (_) {}
-    _countdownTimer = null;
-  }
-
   String _formatDuration(Duration d) {
     final hrs = d.inHours.remainder(100).toString().padLeft(2, '0');
     final mins = d.inMinutes.remainder(60).toString().padLeft(2, '0');
@@ -9131,16 +9014,6 @@ class _DashboardScreenState extends State<DashboardScreen>
     return left;
   }
 
-  Duration? _remainingAnalysisSafetyDelay() {
-    if (_analysisSafetyMinGap <= Duration.zero) return null;
-    final DateTime? last = _lastAnalysisRequestAt;
-    if (last == null) return null;
-    final Duration left =
-        _analysisSafetyMinGap - DateTime.now().difference(last);
-    if (left <= Duration.zero) return null;
-    return left;
-  }
-
   int _viewWindowCount(
     SharedPreferences prefs,
     DateTime now, {
@@ -9197,19 +9070,25 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  int _analysisWindowCount(SharedPreferences prefs, DateTime now) {
-    final String accountUserId = _currentAccountUserId();
-    final int? lastMs = prefs.getInt(
-      _accountScopedKey('last_update_time', userId: accountUserId),
+  int? _freeAnalysisAt(SharedPreferences prefs, String userId) =>
+      prefs.getInt(_accountScopedKey(_freeAnalysisAtKey, userId: userId));
+
+  Future<void> _recordCompletedAnalysis(
+    SharedPreferences prefs, {
+    required String userId,
+    required bool useFreeAnalysis,
+  }) async {
+    final int completedAt = max(
+      DateTime.now().millisecondsSinceEpoch,
+      (_freeAnalysisAt(prefs, userId) ?? 0) + 1,
     );
-    if (lastMs == null) return 0;
-    final DateTime last = DateTime.fromMillisecondsSinceEpoch(lastMs);
-    if (now.difference(last) >= _analysisCooldown) return 0;
-    return max(
-        1,
-        prefs.getInt(_accountScopedKey(_analysisWindowCountKey,
-                userId: accountUserId)) ??
-            1);
+    if (useFreeAnalysis) {
+      await _setAccountPrefInt(prefs, _freeAnalysisAtKey, completedAt,
+          userId: userId);
+    }
+    await _setAccountPrefInt(prefs, 'last_update_time', completedAt,
+        userId: userId);
+    await _loadStoredData();
   }
 
   String _premiumCardTitle() => 'VERDICT PREMIUM';
@@ -9373,7 +9252,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  Future<bool> _showSubscriptionDetailsDialog() async {
+  Future<bool> _showSubscriptionDetailsDialog({String? description}) async {
     await PurchasesService.instance.configure(
       androidApiKey: _revenueCatAndroidApiKey,
       iosApiKey: _revenueCatIosApiKey,
@@ -9435,7 +9314,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                _t('premium_main_description'),
+                description ?? _t('premium_main_description'),
                 style: TextStyle(
                   color: isDarkMode ? Colors.white70 : Colors.black54,
                   fontSize: 12,
@@ -9526,9 +9405,9 @@ class _DashboardScreenState extends State<DashboardScreen>
               ),
               const SizedBox(height: 8),
               _buildPremiumBenefit(
-                icon: Icons.flash_on_rounded,
+                icon: Icons.person_search_rounded,
                 accent: Colors.orange.shade300,
-                text: _t('premium_benefit_fast'),
+                text: _t('premium_lists_benefit'),
               ),
               const SizedBox(height: 8),
               _buildPremiumBenefit(
@@ -9672,12 +9551,13 @@ class _DashboardScreenState extends State<DashboardScreen>
     return confirmed == true;
   }
 
-  Future<bool> _startPremiumPurchaseFlow() async {
+  Future<bool> _startPremiumPurchaseFlow({String? description}) async {
     if (PurchasesService.instance.isPremium.value) return true;
     _logFirebaseDiagnostic(
         'purchase', 'purchase flow started from premium gate');
 
-    final bool proceed = await _showSubscriptionDetailsDialog();
+    final bool proceed =
+        await _showSubscriptionDetailsDialog(description: description);
     if (!proceed) {
       _logFirebaseDiagnostic(
           'purchase', 'subscription dialog cancelled by user');
@@ -9762,8 +9642,8 @@ class _DashboardScreenState extends State<DashboardScreen>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(localizeTrEn(
             _lang,
-            'Premium aktif … Reklamlar ve bekleme süreleri kapatıldı.',
-            'Premium active … Ads and wait times are disabled.')),
+            'Premium aktif. Artık sınırsız analiz yapabilirsin.',
+            'Premium is active. You can now run unlimited analyses.')),
         duration: const Duration(seconds: 3),
         backgroundColor: Colors.green.shade700,
       ));
@@ -9785,13 +9665,6 @@ class _DashboardScreenState extends State<DashboardScreen>
       backgroundColor: Colors.redAccent,
     ));
     return false;
-  }
-
-  Future<bool> _promptPremiumPurchaseIfNeeded(
-      SharedPreferences prefs, DateTime now) async {
-    if (_adsDisabled) return true;
-    if (_analysisWindowCount(prefs, now) < 2) return true;
-    return _startPremiumPurchaseFlow();
   }
 
   // ---- Premium nudges -----------------------------------------------------
@@ -9842,8 +9715,8 @@ class _DashboardScreenState extends State<DashboardScreen>
         'Premium has no ads: start an analysis and get results instantly.',
       ],
       <String>[
-        "30 saatlik bekleme süresi Premium'da yok. İstediğin an analiz et.",
-        'No 30-hour wait with Premium. Analyze whenever you want.',
+        'Premium ile istediğin zaman yeni analiz başlat.',
+        'Start a new analysis whenever you want with Premium.',
       ],
       <String>[
         'Hikayeleri reklam izlemeden aç: Premium bunu da kapsıyor.',
@@ -9854,8 +9727,8 @@ class _DashboardScreenState extends State<DashboardScreen>
         'Go Premium: no ads, no waiting, unlimited analyses.',
       ],
       <String>[
-        'Seni kimin takipten çıktığını beklemeden gör. Premium çok avantajlı.',
-        'See who unfollowed you without waiting. Premium is a great deal.',
+        'Premium ile seni takip etmeyenleri ve takipten çıkanları gör.',
+        'See non-followers and unfollowers with Premium.',
       ],
     ];
     final int index = (prefs.getInt('premium_nudge_index') ?? 0) %
@@ -10264,8 +10137,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         'current_username=${currentUsername.trim().isEmpty ? '(empty)' : currentUsername.trim()}\n'
         'is_premium=$_isPremium\n'
         'purchases_configured=${PurchasesService.instance.isConfigured}\n'
-        'last_purchase_error_empty=${PurchasesService.instance.lastPurchaseError.value.trim().isEmpty}\n'
-        'network_offset_ms=${_networkTimeOffsetMs ?? '(null)'}';
+        'last_purchase_error_empty=${PurchasesService.instance.lastPurchaseError.value.trim().isEmpty}';
   }
 
   void _appendFirebaseDiagnosticEvent(String line) {
@@ -12985,36 +12857,6 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
   }
 
-  Future<void> _showRemainingDialog() async {
-    if (_adsDisabled) return;
-    if (!mounted) return;
-    final remaining = _remainingToNextAnalysis;
-    if (remaining == null) {
-      showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(
-                  title: Text(_t('next_analysis')),
-                  content: Text(_t('next_analysis_ready')),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        child: Text(_t('cancel')))
-                  ]));
-    } else {
-      showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(
-                  title: Text(_t('please_wait')),
-                  content: Text(_t(
-                      'remaining_time', {'time': _formatDuration(remaining)})),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        child: Text(_t('cancel')))
-                  ]));
-    }
-  }
-
   Future<void> _toggleDarkMode() async {
     final prefs = await SharedPreferences.getInstance();
     setState(() {
@@ -13623,7 +13465,6 @@ class _DashboardScreenState extends State<DashboardScreen>
     final bool wasOwnerPushUser = _canViewAdminPanel();
     final String? ownerPushUid = FirebaseAuth.instance.currentUser?.uid;
 
-    _cancelCountdown();
     _stopStoryAutoScroll();
     _analysisProgressTimelineTimer?.cancel();
     _analysisProgressTimelineTimer = null;
@@ -13642,7 +13483,8 @@ class _DashboardScreenState extends State<DashboardScreen>
       savedUserId = null;
       savedUserAgent = null;
       _sessionAppUserAgent = null;
-      _remainingToNextAnalysis = null;
+      _freeAnalysisUsed = false;
+      _showingFreeAnalysis = false;
       _analysisStartedAt = null;
       _progressValue = 0.0;
       _progressTarget = 0.0;
@@ -13690,7 +13532,10 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (wipeLocalData) {
       try {
         final prefs = await SharedPreferences.getInstance();
-        await prefs.clear();
+        // Keep the account entitlement when clearing cached results.
+        final keys = prefs.getKeys().where(
+            (key) => !key.startsWith('${_freeAnalysisAtKey}_'));
+        await Future.wait(keys.map(prefs.remove));
       } catch (_) {}
 
       try {
@@ -14067,7 +13912,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                           if (_isPremium) ...[
                             _buildInfoBox(
                                 Icons.workspace_premium_rounded,
-                                _t('premium_welcome_box'),
+                                _t('premium_already_active'),
                                 Colors.amber.shade700),
                             const SizedBox(height: 10),
                           ],
@@ -14119,8 +13964,10 @@ class _DashboardScreenState extends State<DashboardScreen>
                             const SizedBox(height: 30),
                           ] else ...[
                             Column(children: [
-                              _buildAnalysisReadyNowAboveButton(),
-                              _buildNextAnalysisInfo(),
+                              if (isLoggedIn && !_isPremium &&
+                                  !_freeAnalysisUsed)
+                                Text(_t('free_analysis_available'),
+                                    textAlign: TextAlign.center),
                               const SizedBox(height: 10),
                               _buildMainButton(isDarkMode),
                               if (isLoggedIn) ...[
@@ -14244,7 +14091,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                   cardColor,
                   textColor,
                   showCount: false,
-                  subtitle: _t('remove_ads_and_limits_subtitle'),
+                  subtitle: _t('premium_benefit_unlimited'),
                   iconWidget: SizedBox(
                     width: 40,
                     height: 40,
@@ -14285,7 +14132,11 @@ class _DashboardScreenState extends State<DashboardScreen>
     final String title = titleKey == 'remove_ads_and_limits'
         ? _premiumCardTitle()
         : _t(titleKey, {'username': currentUsername});
-    int badgeCount = badges[titleKey] ?? 0;
+    final bool premiumList = titleKey == 'non_followers' ||
+        titleKey == 'left_followers';
+    final bool locked =
+        isLoggedIn && premiumList && !_isPremium && !_showingFreeAnalysis;
+    final int badgeCount = locked ? 0 : (badges[titleKey] ?? 0);
     final Widget iconNode = iconWidget ?? Icon(icon, color: color, size: 35);
 
     return GestureDetector(
@@ -14332,6 +14183,15 @@ class _DashboardScreenState extends State<DashboardScreen>
           _logFirebaseDiagnostic('purchase', 'premium card tapped');
           await _showPremiumCardPurchaseDialog();
         } else {
+          if (locked) {
+            final String accountUserId = _currentAccountUserId();
+            final bool unlocked = await _startPremiumPurchaseFlow(
+                description: _t('premium_lists_required'));
+            if (!mounted || !unlocked ||
+                accountUserId != _currentAccountUserId()) {
+              return;
+            }
+          }
           Map<String, String> targetMap = followersMap;
           if (titleKey == 'following') targetMap = followingMap;
           if (titleKey == 'non_followers') targetMap = nonFollowersMap;
@@ -14353,6 +14213,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                             _adsDisabled || _removeAllAds || _isAdminUser,
                       )));
 
+          if (!mounted) return;
           setState(() {
             badges[titleKey] = 0;
             newItemsMap[titleKey]?.clear();
@@ -14408,7 +14269,9 @@ class _DashboardScreenState extends State<DashboardScreen>
                   ),
                 ),
               ],
-              if (showCount)
+              if (locked)
+                Icon(Icons.lock_outline_rounded, color: color, size: 22)
+              else if (showCount)
                 Text(count,
                     style: TextStyle(
                         fontSize: 24,
@@ -14454,7 +14317,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             ? null
             : (isLoggedIn
                 ? () =>
-                    unawaited(_refreshData(startProcessingImmediately: true))
+                    unawaited(_refreshData())
                 : () async {
                     final dynamic result = await Navigator.push(
                         context,
@@ -14490,7 +14353,9 @@ class _DashboardScreenState extends State<DashboardScreen>
             _isClearingData
                 ? _t('please_wait')
                 : (isLoggedIn
-                    ? _t('refresh_data')
+                    ? _t(_freeAnalysisUsed && !_isPremium
+                        ? 'buy_premium'
+                        : 'refresh_data')
                     : _t('login_with_instagram')),
             style: const TextStyle(fontWeight: FontWeight.bold)),
         style: ElevatedButton.styleFrom(
@@ -14674,12 +14539,17 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (hold > Duration.zero) await Future.delayed(hold);
   }
 
-  Future<void> _refreshData({
-    bool startProcessingImmediately = false,
-    bool skipStartPrompt = false,
-  }) async {
-    if (_isBanned) return;
-    if (isProcessing) return;
+  Future<void> _refreshData({bool afterLogin = false}) async {
+    if (_isBanned || isProcessing || _analysisRequestInFlight) return;
+    _analysisRequestInFlight = true;
+    try {
+      await _runAnalysis(afterLogin: afterLogin);
+    } finally {
+      _analysisRequestInFlight = false;
+    }
+  }
+
+  Future<void> _runAnalysis({required bool afterLogin}) async {
     _logFirebaseDiagnostic(
       'analysis',
       'refreshData start: isLoggedIn=$isLoggedIn '
@@ -14687,15 +14557,12 @@ class _DashboardScreenState extends State<DashboardScreen>
       'hasCookie=${(savedCookie ?? '').trim().isNotEmpty} '
       'hasUserId=${(savedUserId ?? '').trim().isNotEmpty} '
       'isAdmin=$_isAdminUser adsDisabled=$_adsDisabled '
-      'hasAnalyzed=$_hasAnalyzed '
-      'startProcessingImmediately=$startProcessingImmediately '
-      'skipStartPrompt=$skipStartPrompt',
+      'hasAnalyzed=$_hasAnalyzed afterLogin=$afterLogin',
     );
     bool processingStarted = false;
     void startProcessingUi() {
       if (processingStarted) return;
       processingStarted = true;
-      _lastAnalysisRequestAt = DateTime.now();
       _stopProgressPump();
       _stopAnalysisProgressTimeline();
       setState(() {
@@ -14796,117 +14663,20 @@ class _DashboardScreenState extends State<DashboardScreen>
       _scheduleIgVerificationGuide('session_invalid');
       return;
     }
+    if (!mounted || !isLoggedIn || userId != _currentAccountUserId()) return;
+
+    final bool freeAnalysisUsed = _freeAnalysisAt(prefs, userId) != null;
+    final bool useFreeAnalysis = !_isPremium && !freeAnalysisUsed;
+    if (!_isPremium && freeAnalysisUsed) {
+      if (afterLogin) return;
+      final bool unlocked = await _startPremiumPurchaseFlow(
+          description: _t('premium_analysis_required'));
+      if (!mounted || !unlocked || userId != _currentAccountUserId()) return;
+    }
+
     final String uaToUse = _resolveUserAgent();
     _storyTrayRefreshQueued = _watchStoriesEnabled;
-    final Duration? analysisSafetyDelay = _remainingAnalysisSafetyDelay();
-    if (analysisSafetyDelay != null) {
-      stopProcessingUi();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(_t('remaining_time', {
-            'time': _formatDuration(analysisSafetyDelay),
-          })),
-          backgroundColor: Colors.orange.shade700,
-          duration: const Duration(seconds: 4),
-        ));
-      }
-      return;
-    }
-
-    bool initialLoginAdHandled = false;
-    if (skipStartPrompt && !_adsDisabled) {
-      final int? lastMs = prefs.getInt(
-        _accountScopedKey('last_update_time', userId: userId),
-      );
-      final DateTime now = DateTime.now();
-      final int analysisCount = _analysisWindowCount(prefs, now);
-      if (lastMs != null && analysisCount >= 2) {
-        final bool premiumAccepted =
-            await _promptPremiumPurchaseIfNeeded(prefs, now);
-        if (!premiumAccepted) return;
-      } else {
-        startRewardedAdInBackground();
-      }
-      initialLoginAdHandled = true;
-    }
-
-    try {
-      final DateTime now = await _getEstimatedNetworkTime();
-      _refreshNetworkTimeOffset();
-      final int? lastMs = prefs.getInt(
-        _accountScopedKey('last_update_time', userId: userId),
-      );
-      if (lastMs != null) {
-        final DateTime last = DateTime.fromMillisecondsSinceEpoch(lastMs);
-        final Duration wait = _analysisCooldown - now.difference(last);
-        _logFirebaseDiagnostic(
-          'analysis',
-          '30h cooldown check: wait=${wait.inMinutes}m '
-          'adsDisabled=$_adsDisabled isAdmin=$_isAdminUser',
-        );
-        if (wait > Duration.zero) {
-          final bool adsDisabled = _adsDisabled;
-          final int analysisCount = _analysisWindowCount(prefs, now);
-          if (skipStartPrompt) {
-            // First-login flow starts directly, but still enforces ad gate when ads are enabled.
-            if (!adsDisabled && !initialLoginAdHandled) {
-              if (analysisCount >= 2) {
-                final bool premiumAccepted =
-                    await _promptPremiumPurchaseIfNeeded(prefs, now);
-                if (!premiumAccepted) return;
-              } else {
-                startRewardedAdInBackground();
-              }
-            }
-          } else {
-            if (mounted) {
-              if (!adsDisabled && analysisCount >= 2) {
-                final bool premiumAccepted =
-                    await _promptPremiumPurchaseIfNeeded(prefs, now);
-                if (!premiumAccepted) {
-                  stopProcessingUi();
-                  return;
-                }
-              } else {
-                final bool? wantWatch = await showDialog<bool>(
-                    context: context,
-                    builder: (ctx) => AlertDialog(
-                          title: Text(_t('start_analysis_question')),
-                          content: Text(adsDisabled
-                              ? _t('analysis_ready_risk')
-                              : _t('remaining_time',
-                                  {'time': _formatDuration(wait)})),
-                          actions: [
-                            TextButton(
-                                onPressed: () => Navigator.pop(ctx, false),
-                                child: Text(_t('cancel'))),
-                            ElevatedButton(
-                                style: ElevatedButton.styleFrom(
-                                    backgroundColor: Colors.blueAccent,
-                                    foregroundColor: Colors.white),
-                                onPressed: () => Navigator.pop(ctx, true),
-                                child: Text(adsDisabled
-                                    ? _t('start_analysis')
-                                    : _t('watch_ad'))),
-                          ],
-                        ));
-
-                if (wantWatch == true) {
-                  // When ads are disabled (premium / admin), skip the rewarded ad entirely.
-                  if (!adsDisabled) startRewardedAdInBackground();
-                } else {
-                  stopProcessingUi();
-                  return;
-                }
-              }
-            } else {
-              stopProcessingUi();
-              return;
-            }
-          }
-        }
-      }
-    } catch (_) {}
+    if (afterLogin && !_adsDisabled) startRewardedAdInBackground();
 
     if (!processingStarted && mounted) {
       startProcessingUi();
@@ -14982,8 +14752,13 @@ try {
       _applyUserFlags();
       if (_isBanned) return;
 
-      int tFollowers = _toIntOrNull(info['follower_count']) ?? 0;
-      int tFollowing = _toIntOrNull(info['following_count']) ?? 0;
+      final int? reportedFollowers = _toIntOrNull(info['follower_count']);
+      final int? reportedFollowing = _toIntOrNull(info['following_count']);
+      final bool confirmedEmptyAccount = reportedFollowers == 0 &&
+          reportedFollowing == 0 &&
+          info['_user_info_fallback'] == null;
+      final int tFollowers = reportedFollowers ?? 0;
+      final int tFollowing = reportedFollowing ?? 0;
       final int followersExpected = max(1, tFollowers);
       final int followingExpected = max(1, tFollowing);
       final int totalExpectedForProgress = max(
@@ -15002,7 +14777,8 @@ try {
 
       final bool hasStoredData =
           followersMap.isNotEmpty || followingMap.isNotEmpty;
-      if (hasStoredData && tFollowers == 0 && tFollowing == 0) {
+      if (hasStoredData && tFollowers == 0 && tFollowing == 0 &&
+          !confirmedEmptyAccount) {
         _showAnalysisWarning(localizeTrEn(_lang,
             'Instagram veri döndürmedi.', 'Instagram returned no data.'));
         return;
@@ -15112,16 +14888,8 @@ try {
             probeFollowers: probeFollowers,
             probeFollowing: probeFollowing,
           );
-          final DateTime realNow = await _getNetworkTime();
-          final int currentWindowCount =
-              _analysisWindowCount(prefs, realNow) + 1;
-          await _setAccountPrefInt(
-              prefs, _analysisWindowCountKey, currentWindowCount,
-              userId: userId);
-          await _setAccountPrefInt(
-              prefs, 'last_update_time', realNow.millisecondsSinceEpoch,
-              userId: userId);
-          await _loadStoredData();
+          await _recordCompletedAnalysis(prefs,
+              userId: userId, useFreeAnalysis: useFreeAnalysis);
           if (mounted) {
             setState(() {
               _hasAnalyzed = true;
@@ -15240,7 +15008,8 @@ try {
       }
 
       if (!await awaitRewardedAdGate()) return;
-      if (nFollowers.isNotEmpty || nFollowing.isNotEmpty) {
+      if (nFollowers.isNotEmpty || nFollowing.isNotEmpty ||
+          confirmedEmptyAccount) {
         _setAnalysisProgressCap(0.985);
         await Future.delayed(const Duration(milliseconds: 16));
         // If allowed, use fast delta snapshot diff to compute results quickly.
@@ -15257,6 +15026,8 @@ try {
             probeFollowers: nFollowers,
             probeFollowing: nFollowing,
           );
+          await _recordCompletedAnalysis(prefs,
+              userId: userId, useFreeAnalysis: useFreeAnalysis);
           await _finishProgressUi();
           if (_justWatchedReward) setState(() => _justWatchedReward = false);
           if (mounted)
@@ -15272,6 +15043,8 @@ try {
             followersData: nFollowers,
             followingData: nFollowing,
           );
+          await _recordCompletedAnalysis(prefs,
+              userId: userId, useFreeAnalysis: useFreeAnalysis);
           unawaited(TelemetryService.instance.recordAnalysisCompleted(
             followersCount: fetchedFollowers,
             followingCount: fetchedFollowing,
@@ -15288,19 +15061,11 @@ try {
                 backgroundColor: Colors.green));
         }
       } else {
-        if (tFollowers == 0 && tFollowing == 0) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                content: Text(_t('data_updated')),
-                backgroundColor: Colors.green));
-          }
-        } else {
-          _showAnalysisWarning(localizeTrEn(
-            _lang,
-            'Veri yükleme kesildi: Instagram boş veri döndürdü. Lütfen tekrar deneyin.',
-            'Data loading was interrupted: Instagram returned empty data. Please try again.',
-          ));
-        }
+        _showAnalysisWarning(localizeTrEn(
+          _lang,
+          'Veri yükleme kesildi: Instagram boş veri döndürdü. Lütfen tekrar deneyin.',
+          'Data loading was interrupted: Instagram returned empty data. Please try again.',
+        ));
       }
     } catch (e, st) {
       final String failureDetails = _buildAnalysisFailureDetails(
@@ -16411,10 +16176,7 @@ if (response.statusCode == 429) {
     if (_isBanned) return;
     _storyTrayRefreshQueued = false;
     await _loadStoredData();
-    unawaited(_refreshData(
-      startProcessingImmediately: true,
-      skipStartPrompt: true,
-    ));
+    unawaited(_refreshData(afterLogin: true));
   }
 
   Future<void> _processData(
@@ -16595,13 +16357,6 @@ if (response.statusCode == 429) {
     _setProgressValue(0.9986);
     await Future.delayed(const Duration(milliseconds: 1));
 
-    final realNow = await _getNetworkTime();
-    final int currentWindowCount = _analysisWindowCount(prefs, realNow) + 1;
-    await _setAccountPrefInt(prefs, _analysisWindowCountKey, currentWindowCount,
-        userId: accountUserId);
-    await _setAccountPrefInt(
-        prefs, 'last_update_time', realNow.millisecondsSinceEpoch,
-        userId: accountUserId);
     _setProgressValue(0.999);
     unawaited(_incrementFirestoreCounter('query_count'));
     _logFirebaseDiagnostic(
@@ -16609,8 +16364,6 @@ if (response.statusCode == 429) {
       'full scan complete: newFollowers=${newFollowers.length} '
       'leftFollowing=${storedLeftFollowing.length}',
     );
-    _hasAnalyzed = true;
-    _loadStoredData();
   }
 
   String _resolveAppUserAgent(String candidateUserAgent) {
@@ -16959,15 +16712,10 @@ if (response.statusCode == 429) {
   Future<void> _loadStoredData() async {
     final prefs = await SharedPreferences.getInstance();
     final String accountUserId = _currentAccountUserId();
-    try {
-      _networkTimeOffsetMs = prefs.getInt(_accountScopedKey(
-        _networkTimeOffsetKey,
-        userId: accountUserId,
-      ));
-    } catch (_) {}
     final int? lastUpdateMs = prefs.getInt(
       _accountScopedKey('last_update_time', userId: accountUserId),
     );
+    final int? freeAnalysisAt = _freeAnalysisAt(prefs, accountUserId);
     final Map<String, String> storedFollowers = _safeMapCast(jsonDecode(
         _accountPrefString(prefs, 'followers_map', userId: accountUserId) ??
             '{}'));
@@ -16998,6 +16746,9 @@ if (response.statusCode == 429) {
         leftFollowingMap = storedLeftFollowing;
         newFollowersMap = storedNewFollowers;
         _hasAnalyzed = hasStoredAnalysis;
+        _freeAnalysisUsed = freeAnalysisAt != null;
+        _showingFreeAnalysis = freeAnalysisAt != null &&
+            freeAnalysisAt == lastUpdateMs;
         nonFollowersMap = {};
         followingMap.forEach((u, img) {
           if (!followersMap.containsKey(u)) nonFollowersMap[u] = img;
@@ -17008,7 +16759,6 @@ if (response.statusCode == 429) {
     if (isLoggedIn && hasStoredAnalysis && lastUpdateMs != null) {
       unawaited(_recordGrowth(accountUserId, lastUpdateMs));
     }
-    await _startCountdownFromStoredTime();
   }
 
   /// Saves this analysis to the trend history (once per analysis) and refreshes the card.
@@ -18926,47 +18676,6 @@ if (response.statusCode == 429) {
     }
   }
 
-  Widget _buildNextAnalysisInfo() {
-    if (!isLoggedIn) {
-      return const SizedBox.shrink();
-    }
-    final TextStyle style = TextStyle(
-      fontSize: 12,
-      fontWeight: FontWeight.w700,
-      color: isDarkMode ? Colors.white : Colors.black87,
-    );
-    final bool adsDisabled = _adsDisabled;
-    if (adsDisabled) {
-      return Text(_t('analysis_ready_risk'), style: style);
-    }
-    final remaining = _remainingToNextAnalysis;
-    if (remaining == null) return const SizedBox.shrink();
-    final String label =
-        '${_t('next_analysis')}: ${_formatDuration(remaining)}';
-    return GestureDetector(
-        onTap: _showRemainingDialog, child: Text(label, style: style));
-  }
-
-  Widget _buildAnalysisReadyNowAboveButton() {
-    if (!isLoggedIn) return const SizedBox.shrink();
-    if (_adsDisabled) return const SizedBox.shrink();
-    if (_remainingToNextAnalysis != null) return const SizedBox.shrink();
-
-    final Color readyColor = isDarkMode ? Colors.greenAccent : Colors.green;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Text(
-        _t('next_analysis_ready'),
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w800,
-          color: readyColor.withOpacity(0.92),
-        ),
-      ),
-    );
-  }
-
   @override
   void dispose() {
     _premiumNudgeTimer?.cancel();
@@ -18979,7 +18688,6 @@ if (response.statusCode == 429) {
     PurchasesService.instance.lastPurchaseError
         .removeListener(_onPurchaseErrorChanged);
     WidgetsBinding.instance.removeObserver(this);
-    _cancelCountdown();
     _cancelLegalHoldTimer();
     _consentWatchTimer?.cancel();
     _bannerRetryTimer?.cancel();
@@ -19039,8 +18747,6 @@ if (response.statusCode == 429) {
   Future<void> _handlePinEntry(String pin) async {
     final prefs = await SharedPreferences.getInstance();
     if (pin == '3333') {
-      await prefs.remove(_accountScopedKey('last_update_time'));
-      _startCountdownFromStoredTime();
       _bannerRetryTimer?.cancel();
       _bannerRetryTimer = null;
       _consentWatchTimer?.cancel();
