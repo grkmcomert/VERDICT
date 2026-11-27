@@ -24,9 +24,11 @@ workflows:
       xcode: ${{ inputs.xcode_version }}
       cocoapods: "1.16.2"
 
-      ios_signing:
-        distribution_type: app_store
-        bundle_identifier: com.grkmcomert.unfollowerscurrent
+      ios_signing: &verdict_app_store_signing
+        provisioning_profiles:
+          - verdict_appstore
+        certificates:
+          - yolver_dist
 
       vars:
         BUILD_NAME: "38.0.0"
@@ -141,9 +143,7 @@ workflows:
         - "1"
       xcode: ${{ inputs.xcode_version }}
       cocoapods: "1.16.2"
-      ios_signing:
-        distribution_type: app_store
-        bundle_identifier: com.grkmcomert.unfollowerscurrent
+      ios_signing: *verdict_app_store_signing
       vars:
         RELEASE_VERSION: ${{ inputs.release_version }}
         PATCH_TRACK: ${{ inputs.track }}
