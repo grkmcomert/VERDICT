@@ -67,13 +67,15 @@ if [[ "$mode" == release ]]; then
     --export-options-plist="$HOME/export_options.plist" "${dart_args[@]}"
 else
   if [[ "$RELEASE_VERSION" == 38.0.1+39 ]]; then
-    if [[ "${REVENUECAT_IOS_API_KEY:-}" != appl_* ]]; then
-      echo 'The 38.0.1+39 patch requires its production RevenueCat iOS key.' >&2
+    # The verified App Store artifact uses the same public SDK key as Dart.
+    ios_sdk_key=$(sed -n "s/^  defaultValue: '\(appl_[[:alnum:]]*\)',$/\1/p" lib/main.dart)
+    if [[ ! "$ios_sdk_key" =~ ^appl_[[:alnum:]]+$ ]]; then
+      echo 'The 38.0.1+39 patch requires the public RevenueCat iOS SDK key from lib/main.dart.' >&2
       exit 1
     fi
     dart_args=(--
-      "--dart-define=REVENUECAT_ANDROID_API_KEY=${REVENUECAT_ANDROID_API_KEY:-}"
-      "--dart-define=REVENUECAT_IOS_API_KEY=$REVENUECAT_IOS_API_KEY")
+      "--dart-define=REVENUECAT_ANDROID_API_KEY="
+      "--dart-define=REVENUECAT_IOS_API_KEY=$ios_sdk_key")
   fi
   patch_args=(--no-codesign)
   if [[ "$PATCH_DRY_RUN" == true ]]; then

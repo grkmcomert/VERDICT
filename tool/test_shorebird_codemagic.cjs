@@ -21,15 +21,17 @@ bash tool/shorebird_codemagic.sh "$1"
 try {
   fs.mkdirSync(path.join(fixture, 'tool'));
   fs.mkdirSync(path.join(fixture, 'ios'));
+  fs.mkdirSync(path.join(fixture, 'lib'));
+  fs.writeFileSync(path.join(fixture, 'lib/main.dart'), "  defaultValue: 'appl_mockSdkKey',\n");
   for (const name of ['shorebird.yaml', 'pubspec.yaml', 'pubspec.lock',
     'ios/Podfile.lock', 'tool/check_shorebird.sh', 'tool/shorebird_codemagic.sh']) {
     fs.copyFileSync(path.join(repository, name), path.join(fixture, name));
   }
   const argsFile = path.join(fixture, 'shorebird-args.txt');
-  const run = (value, mode) => {
+  const run = (value, mode, release = '38.0.0+38') => {
     if (fs.existsSync(argsFile)) fs.unlinkSync(argsFile);
     const env = { ...process.env, SHOREBIRD_TOKEN: 'local-test-only',
-      RELEASE_VERSION: '38.0.0+38', PATCH_TRACK: 'stable' };
+      RELEASE_VERSION: release, PATCH_TRACK: 'stable' };
     delete env.REVENUECAT_IOS_API_KEY;
     delete env.REVENUECAT_ANDROID_API_KEY;
     delete env.PATCH_DRY_RUN;
@@ -66,6 +68,12 @@ try {
       checks++;
     }
   }
+  const patch39 = run('true', 'patch', '38.0.1+39');
+  assert.equal(patch39.status, 0, patch39.stderr || patch39.stdout);
+  const patch39Args = fs.readFileSync(argsFile, 'utf8').trim().split(/\r?\n/);
+  assert(patch39Args.includes('--dart-define=REVENUECAT_ANDROID_API_KEY='));
+  assert(patch39Args.includes('--dart-define=REVENUECAT_IOS_API_KEY=appl_mockSdkKey'));
+  checks++;
   console.log(`${checks} checks passed: input normalization, validation and patch flags.`);
 } finally {
   // Only remove the unique fixture created by this test under the OS temp dir.

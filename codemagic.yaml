@@ -139,7 +139,6 @@ workflows:
     environment:
       groups:
         - shorebird
-        - "1"
       xcode: ${{ inputs.xcode_version }}
       cocoapods: "1.17.0"
       vars:
