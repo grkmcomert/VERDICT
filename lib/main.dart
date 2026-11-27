@@ -9403,7 +9403,7 @@ class _DashboardScreenState extends State<DashboardScreen>
               ),
               const SizedBox(height: 8),
               _buildPremiumBenefit(
-                icon: Icons.person_search_rounded,
+                icon: Icons.flash_on_rounded,
                 accent: Colors.orange.shade300,
                 text: _t('premium_lists_benefit'),
               ),
@@ -14268,7 +14268,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                 ),
               ],
               if (locked)
-                Icon(Icons.lock_outline_rounded, color: color, size: 22)
+                Icon(Icons.lock_outline, color: color, size: 22)
               else if (showCount)
                 Text(count,
                     style: TextStyle(
