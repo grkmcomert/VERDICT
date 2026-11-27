@@ -2600,6 +2600,14 @@ class StoryItem {
   StoryItem({required this.url, required this.isVideo});
 }
 
+typedef _AnalysisContinuation = ({
+  String userId,
+  String type,
+  String cursor,
+  Map<String, String> followers,
+  Map<String, String> following,
+});
+
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
   @override
@@ -2811,7 +2819,10 @@ class _DashboardScreenState extends State<DashboardScreen>
   bool _isRewardedLoading = false;
   bool _justWatchedReward = false;
   DateTime? _lastEntryInterstitialShown;
-  bool _fetchChunkStopRequested = false;
+  bool _analysisRequestInFlight = false;
+  String? _analysisRejectedSessionId;
+  // Preserve the fetched lists with their cursor while this session is active.
+  _AnalysisContinuation? _analysisContinuation;
 
   static const int _entryInterstitialMinIntervalSeconds = 180;
   static const int _entryInterstitialMaxDailyLimit = 3;
@@ -7948,7 +7959,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     RewardedAd? tempAd;
     bool attemptClosed = false;
     bool adWasShown = false;
-    bool rewardEarned = false;
+    final Completer<bool> reward = Completer<bool>();
     late final Timer loadTimeoutTimer;
     Timer? shownSafetyTimer;
 
@@ -8003,13 +8014,15 @@ class _DashboardScreenState extends State<DashboardScreen>
                 responseInfo: ad.responseInfo,
               );
             },
-            onAdDismissedFullScreenContent: (RewardedAd ad) {
+            onAdDismissedFullScreenContent: (RewardedAd ad) async {
               _hideAdCloseButton();
-              final bool earned = rewardEarned;
               shownSafetyTimer?.cancel();
-              try {
-                ad.dispose();
-              } catch (_) {}
+              if (attemptClosed || c.isCompleted) return;
+              // Mediated ads can report a reward just after dismissal.
+              final bool earned = await reward.future.timeout(
+                const Duration(seconds: 2),
+                onTimeout: () => false,
+              );
               if (attemptClosed || c.isCompleted) return;
               _logAdDebug(
                 'rewarded',
@@ -8080,11 +8093,11 @@ class _DashboardScreenState extends State<DashboardScreen>
               });
             });
             ad.show(
-              onUserEarnedReward: (AdWithoutView ad, RewardItem reward) {
-                rewardEarned = true;
+              onUserEarnedReward: (AdWithoutView ad, RewardItem earnedReward) {
+                if (!reward.isCompleted) reward.complete(true);
                 _logAdDebug(
                   'rewarded',
-                  'attempt=$attemptNumber reward_earned amount=${reward.amount} type=${_sanitizeAdLogText(reward.type, maxLength: 80)}',
+                  'attempt=$attemptNumber reward_earned amount=${earnedReward.amount} type=${_sanitizeAdLogText(earnedReward.type, maxLength: 80)}',
                 );
               },
             );
@@ -13642,6 +13655,8 @@ class _DashboardScreenState extends State<DashboardScreen>
       savedUserId = null;
       savedUserAgent = null;
       _sessionAppUserAgent = null;
+      _analysisRejectedSessionId = null;
+      _analysisContinuation = null;
       _remainingToNextAnalysis = null;
       _analysisStartedAt = null;
       _progressValue = 0.0;
@@ -14454,7 +14469,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             ? null
             : (isLoggedIn
                 ? () =>
-                    unawaited(_refreshData(startProcessingImmediately: true))
+                    unawaited(_refreshData())
                 : () async {
                     final dynamic result = await Navigator.push(
                         context,
@@ -14675,11 +14690,18 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   Future<void> _refreshData({
-    bool startProcessingImmediately = false,
     bool skipStartPrompt = false,
   }) async {
-    if (_isBanned) return;
-    if (isProcessing) return;
+    if (_isBanned || isProcessing || _analysisRequestInFlight) return;
+    _analysisRequestInFlight = true;
+    try {
+      await _runAnalysis(skipStartPrompt: skipStartPrompt);
+    } finally {
+      _analysisRequestInFlight = false;
+    }
+  }
+
+  Future<void> _runAnalysis({required bool skipStartPrompt}) async {
     _logFirebaseDiagnostic(
       'analysis',
       'refreshData start: isLoggedIn=$isLoggedIn '
@@ -14688,7 +14710,6 @@ class _DashboardScreenState extends State<DashboardScreen>
       'hasUserId=${(savedUserId ?? '').trim().isNotEmpty} '
       'isAdmin=$_isAdminUser adsDisabled=$_adsDisabled '
       'hasAnalyzed=$_hasAnalyzed '
-      'startProcessingImmediately=$startProcessingImmediately '
       'skipStartPrompt=$skipStartPrompt',
     );
     bool processingStarted = false;
@@ -14730,27 +14751,37 @@ class _DashboardScreenState extends State<DashboardScreen>
     // the user doesn't wait for the ad before the scan starts. Results are
     // only committed after the ad resolves (see awaitRewardedAdGate).
     Future<Map<String, dynamic>>? pendingRewardedAd;
+    bool rewardDeclined = false;
     void startRewardedAdInBackground() {
       if (!processingStarted && mounted) startProcessingUi();
       final Future<Map<String, dynamic>> adFuture =
           _showRewardedAdWithResult();
       pendingRewardedAd = adFuture;
       unawaited(adFuture.then((adResult) {
-        if (adResult["status"] == false && _isUserCausedAdFailure(adResult)) {
-          _fetchChunkStopRequested = true;
-        }
-      }));
+        rewardDeclined = adResult["status"] == false &&
+            _isUserCausedAdFailure(adResult);
+      }, onError: (Object _, StackTrace __) {}));
     }
 
     Future<bool> awaitRewardedAdGate() async {
       final Future<Map<String, dynamic>>? adFuture = pendingRewardedAd;
       if (adFuture == null) return true;
-      final Map<String, dynamic> adResult = await adFuture;
+      final Map<String, dynamic> adResult;
+      try {
+        adResult = await adFuture;
+      } catch (error) {
+        _logAdDebug('rewarded', 'analysis ad failed', error: error, isError: true);
+        return true;
+      }
       if (adResult["status"] == false) {
         final String adError = (adResult["error"] ?? '').toString().trim();
         if (adError.isNotEmpty) _setGoogleAdWarning(adError);
         if (_isUserCausedAdFailure(adResult)) {
-          stopProcessingUi();
+          _showAnalysisWarning(adError.isNotEmpty
+              ? adError
+              : localizeTrEn(_lang,
+                  'Analizin devam etmesi için reklam ödülü gerekli.',
+                  'The ad reward is required to continue the analysis.'));
           return false;
         }
       }
@@ -14761,7 +14792,6 @@ class _DashboardScreenState extends State<DashboardScreen>
     await _refreshSessionCookieFromWebViewStore();
     String cookie = (savedCookie ?? '').trim();
     String userId = (savedUserId ?? '').trim();
-    _fetchChunkStopRequested = false;
     _justWatchedReward = false;
     if (userId.isEmpty && cookie.isNotEmpty) {
       userId = _extractCookieValue(cookie, 'ds_user_id').trim();
@@ -14771,14 +14801,14 @@ class _DashboardScreenState extends State<DashboardScreen>
             userId: userId);
       }
     }
-    if (cookie.isEmpty || userId.isEmpty || userId == 'null') {
+    if (!_hasUsableStoredCookie(cookie, userId)) {
       final bool recovered = await _recoverSessionState(prefs);
       if (recovered) {
         cookie = (savedCookie ?? '').trim();
         userId = (savedUserId ?? '').trim();
       }
     }
-    if (cookie.isEmpty || userId.isEmpty || userId == 'null') {
+    if (!_hasUsableStoredCookie(cookie, userId)) {
       stopProcessingUi();
       if (mounted) {
         setState(() {
@@ -14796,6 +14826,22 @@ class _DashboardScreenState extends State<DashboardScreen>
       _scheduleIgVerificationGuide('session_invalid');
       return;
     }
+    if (!mounted || !isLoggedIn) return;
+    final String sessionId = _extractCookieValue(cookie, 'sessionid').trim();
+    if (sessionId == _analysisRejectedSessionId) {
+      _showAnalysisWarning(_rejectedAnalysisSessionMessage());
+      return;
+    }
+    final Duration? igWait = _remainingIgSafetyCooldown();
+    if (igWait != null) {
+      _showAnalysisWarning(_t('remaining_time', {'time': _formatDuration(igWait)}));
+      return;
+    }
+    bool sameAccount() =>
+        mounted && isLoggedIn && _currentAccountUserId() == userId;
+    final _AnalysisContinuation? previous = _analysisContinuation;
+    final _AnalysisContinuation? pendingScan =
+        previous?.userId == userId ? previous : null;
     final String uaToUse = _resolveUserAgent();
     _storyTrayRefreshQueued = _watchStoriesEnabled;
     final Duration? analysisSafetyDelay = _remainingAnalysisSafetyDelay();
@@ -14814,7 +14860,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
 
     bool initialLoginAdHandled = false;
-    if (skipStartPrompt && !_adsDisabled) {
+    if (pendingScan == null && skipStartPrompt && !_adsDisabled) {
       final int? lastMs = prefs.getInt(
         _accountScopedKey('last_update_time', userId: userId),
       );
@@ -14836,7 +14882,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       final int? lastMs = prefs.getInt(
         _accountScopedKey('last_update_time', userId: userId),
       );
-      if (lastMs != null) {
+      if (pendingScan == null && lastMs != null) {
         final DateTime last = DateTime.fromMillisecondsSinceEpoch(lastMs);
         final Duration wait = _analysisCooldown - now.difference(last);
         _logFirebaseDiagnostic(
@@ -14908,68 +14954,45 @@ class _DashboardScreenState extends State<DashboardScreen>
       }
     } catch (_) {}
 
-    if (!processingStarted && mounted) {
-      startProcessingUi();
+    if (!sameAccount()) {
+      stopProcessingUi();
+      return;
     }
+    if (!processingStarted) startProcessingUi();
 
     // Exactly one ad per analysis, shown at the start while the scan keeps
     // running behind it, so the user never waits for an ad *and* the scan.
     // If no rewarded ad was started above, show the interstitial now instead
     // of after the results.
-    if (pendingRewardedAd == null && !_adsDisabled) {
+    if (pendingScan == null && pendingRewardedAd == null && !_adsDisabled) {
       unawaited(_showEntryInterstitialIfEligible('analysis_end'));
     }
 
     String analysisPhase = 'analysis';
     String analysisEndpoint = '';
     try {
-     analysisPhase = 'user_info';
+      analysisPhase = 'user_info';
+      Map<String, dynamic> info;
+      try {
+        final Map<String, dynamic>? fetched =
+            await _fetchUserInfoRaw(userId, cookie, uaToUse);
+        if (fetched == null) throw Exception('invalid_payload');
+        info = fetched;
+      } catch (error) {
+        if (_parseHttpErrorCode(error.toString().toLowerCase()) != 429) {
+          rethrow;
+        }
+        // The account totals are unknown when the profile endpoint is throttled.
+        info = const <String, dynamic>{};
+        _logIgDiagnostic(
+          'user_info_fallback',
+          'Profile endpoint returned HTTP 429; follower totals are unknown.',
+          label: 'analysis.user_info',
+          statusCode: 429,
+        );
+      }
 
-// user_info ayrı bir Instagram endpoint'idir. Bu endpoint 429 verdiğinde
-// _retryIg() üzerinden tekrar denemek, 429'u global risk cooldown'una
-// çevirip bütün analizi "ig_cooldown_active" ile kesebiliyordu.
-//
-// Bu yüzden user_info yalnızca bir kez deneniyor.
-// 429 gelirse pagination'ı doğrudan çalıştırıyoruz.
-// Toplamlar bilinmiyorsa 0 bırakmak önemli: mevcut map uzunluğunu
-// "gerçek toplam" kabul edersek pagination erken bitebilir.
-Map<String, dynamic> info;
-
-try {
-  final Map<String, dynamic>? fetched =
-      await _fetchUserInfoRaw(userId, cookie, uaToUse);
-
-  if (fetched == null) {
-    throw Exception('invalid_payload');
-  }
-
-  info = fetched;
-} catch (e) {
-  final String raw = e.toString().toLowerCase();
-
-  if (!raw.contains('http_429') && !raw.contains('429')) {
-    rethrow;
-  }
-
-  info = <String, dynamic>{
-    'username': currentUsername,
-    'follower_count': 0,
-    'following_count': 0,
-    '_user_info_fallback': '429_pagination',
-  };
-
-  _logIgDiagnostic(
-    'user_info_fallback',
-    'user_info returned HTTP 429; continuing directly with pagination '
-        'without using partial cached map sizes as the real totals.',
-    label: 'analysis.user_info',
-    uri: Uri.parse(
-        'https://www.instagram.com/api/v1/users/$userId/info/'),
-    statusCode: 429,
-    isError: false,
-  );
-}
-
+      if (!sameAccount()) return;
       // Kullanıcı adı güncelle
       if (info['username'] != null) {
         String freshUser = info['username'].toString();
@@ -14982,8 +15005,12 @@ try {
       _applyUserFlags();
       if (_isBanned) return;
 
-      int tFollowers = _toIntOrNull(info['follower_count']) ?? 0;
-      int tFollowing = _toIntOrNull(info['following_count']) ?? 0;
+      final int? reportedFollowers = _toIntOrNull(info['follower_count']);
+      final int? reportedFollowing = _toIntOrNull(info['following_count']);
+      final bool confirmedEmptyAccount =
+          reportedFollowers == 0 && reportedFollowing == 0;
+      final int tFollowers = reportedFollowers ?? 0;
+      final int tFollowing = reportedFollowing ?? 0;
       final int followersExpected = max(1, tFollowers);
       final int followingExpected = max(1, tFollowing);
       final int totalExpectedForProgress = max(
@@ -15000,19 +15027,12 @@ try {
       final double followingStart = baseProgress + followersSpan;
       _setAnalysisProgressCap(baseProgress + 0.04);
 
-      final bool hasStoredData =
-          followersMap.isNotEmpty || followingMap.isNotEmpty;
-      if (hasStoredData && tFollowers == 0 && tFollowing == 0) {
-        _showAnalysisWarning(localizeTrEn(_lang,
-            'Instagram veri döndürmedi.', 'Instagram returned no data.'));
-        return;
-      }
-
-      final bool canRunDelta = _canRunDeltaProbe(
-        prefs: prefs,
-        followersTotal: tFollowers,
-        followingTotal: tFollowing,
-      );
+      final bool canRunDelta = pendingScan == null &&
+          _canRunDeltaProbe(
+            prefs: prefs,
+            followersTotal: tFollowers,
+            followingTotal: tFollowing,
+          );
       if (canRunDelta) {
         final int baselineFollowersTotal = prefs.getInt(_accountScopedKey(
                 _analysisBaselineFollowersTotalKey,
@@ -15097,7 +15117,7 @@ try {
             baselineFollowingSig == probeFollowingSig;
 
         if (noChange) {
-          if (!await awaitRewardedAdGate()) return;
+          if (!await awaitRewardedAdGate() || !sameAccount()) return;
           _logFirebaseDiagnostic(
             'analysis',
             'fast probe: no change detected, followers=$tFollowers following=$tFollowing',
@@ -15164,56 +15184,87 @@ try {
         }
       }
 
-      Map<String, String> nFollowers = {};
+      final nFollowers = Map<String, String>.of(pendingScan?.followers ?? {});
+      final nFollowing = Map<String, String>.of(pendingScan?.following ?? {});
 
-      _logFirebaseDiagnostic(
-        'analysis',
-        'starting full pagination scan: expectedFollowers=$tFollowers expectedFollowing=$tFollowing',
-      );
+      Future<void> pauseAnalysis(String type, String cursor) async {
+        if (!await awaitRewardedAdGate() || !sameAccount()) return;
+        _analysisContinuation = (
+          userId: userId,
+          type: type,
+          cursor: cursor,
+          followers: nFollowers,
+          following: nFollowing,
+        );
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(localizeTrEn(_lang,
+              'Analiz duraklatıldı. Devam etmek için Verileri Güncelle’ye dokun.',
+              'Analysis paused. Tap Refresh Data to continue.')),
+        ));
+      }
 
-      analysisPhase = 'followers';
-      analysisEndpoint = 'friendships/$userId/followers';
-      final int fetchedFollowers = await _fetchPagedData(
+      if (pendingScan?.type != 'following') {
+        analysisPhase = 'followers';
+        analysisEndpoint = 'friendships/$userId/followers';
+        final String? next = await _fetchPagedData(
           userId: userId,
           cookie: cookie,
           ua: uaToUse,
           type: 'followers',
           totalExpected: tFollowers,
           targetMap: nFollowers,
+          startCursor: pendingScan?.cursor,
+          isCancelled: () => rewardDeclined || !sameAccount(),
           onProgress: (fetched) {
             final double fraction =
                 (fetched / followersExpected).clamp(0.0, 1.0);
             _setAnalysisProgressCap(baseProgress + (fraction * followersSpan));
-          });
-      if (_fetchChunkStopRequested) {
-        stopProcessingUi();
-        return;
+          },
+        );
+        if (!sameAccount()) return;
+        if (rewardDeclined) {
+          await awaitRewardedAdGate();
+          return;
+        }
+        if (next != null) {
+          await pauseAnalysis('followers', next);
+          return;
+        }
       }
       _setAnalysisProgressCap(
         (followingStart + 0.02).clamp(0.0, 0.92).toDouble(),
       );
 
-      Map<String, String> nFollowing = {};
-
       analysisPhase = 'following';
       analysisEndpoint = 'friendships/$userId/following';
-      final int fetchedFollowing = await _fetchPagedData(
-          userId: userId,
-          cookie: cookie,
-          ua: uaToUse,
-          type: 'following',
-          totalExpected: tFollowing,
-          targetMap: nFollowing,
-          onProgress: (fetched) {
-            final double fraction =
-                (fetched / followingExpected).clamp(0.0, 1.0);
-            _setAnalysisProgressCap(
-                followingStart + (fraction * followingSpan));
-          });
-      if (_fetchChunkStopRequested) {
-        stopProcessingUi();
+      final String? next = await _fetchPagedData(
+        userId: userId,
+        cookie: cookie,
+        ua: uaToUse,
+        type: 'following',
+        totalExpected: tFollowing,
+        targetMap: nFollowing,
+        startCursor:
+            pendingScan?.type == 'following' ? pendingScan!.cursor : null,
+        isCancelled: () => rewardDeclined || !sameAccount(),
+        onProgress: (fetched) {
+          final double fraction =
+              (fetched / followingExpected).clamp(0.0, 1.0);
+          _setAnalysisProgressCap(followingStart + (fraction * followingSpan));
+        },
+      );
+      if (!sameAccount()) return;
+      if (rewardDeclined) {
+        await awaitRewardedAdGate();
         return;
       }
+      if (next != null) {
+        await pauseAnalysis('following', next);
+        return;
+      }
+      _analysisContinuation = null;
+      final int fetchedFollowers = nFollowers.length;
+      final int fetchedFollowing = nFollowing.length;
       _setAnalysisProgressCap(0.92);
       _setAnalysisProgressCap(0.96);
 
@@ -15239,8 +15290,9 @@ try {
         return;
       }
 
-      if (!await awaitRewardedAdGate()) return;
-      if (nFollowers.isNotEmpty || nFollowing.isNotEmpty) {
+      if (!await awaitRewardedAdGate() || !sameAccount()) return;
+      if (nFollowers.isNotEmpty || nFollowing.isNotEmpty ||
+          confirmedEmptyAccount) {
         _setAnalysisProgressCap(0.985);
         await Future.delayed(const Duration(milliseconds: 16));
         // If allowed, use fast delta snapshot diff to compute results quickly.
@@ -15257,6 +15309,7 @@ try {
             probeFollowers: nFollowers,
             probeFollowing: nFollowing,
           );
+          await _loadStoredData();
           await _finishProgressUi();
           if (_justWatchedReward) setState(() => _justWatchedReward = false);
           if (mounted)
@@ -15288,21 +15341,14 @@ try {
                 backgroundColor: Colors.green));
         }
       } else {
-        if (tFollowers == 0 && tFollowing == 0) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                content: Text(_t('data_updated')),
-                backgroundColor: Colors.green));
-          }
-        } else {
-          _showAnalysisWarning(localizeTrEn(
-            _lang,
-            'Veri yükleme kesildi: Instagram boş veri döndürdü. Lütfen tekrar deneyin.',
-            'Data loading was interrupted: Instagram returned empty data. Please try again.',
-          ));
-        }
+        _showAnalysisWarning(localizeTrEn(
+          _lang,
+          'Instagram geçerli takipçi verisi döndürmedi. Daha sonra tekrar dene.',
+          'Instagram did not return valid follower data. Try again later.',
+        ));
       }
     } catch (e, st) {
+      if (!sameAccount()) return;
       final String failureDetails = _buildAnalysisFailureDetails(
         error: e,
         stackTrace: st,
@@ -15326,6 +15372,10 @@ try {
       );
       final String raw = e.toString();
       final String rawLower = raw.toLowerCase();
+      if (pendingScan != null &&
+          const {400, 404, 410}.contains(_parseHttpErrorCode(rawLower))) {
+        _analysisContinuation = null;
+      }
 
       if (rawLower.contains('ig_warning')) {
         final String igMsg = _extractIgWarningTextFromError(e).trim();
@@ -15349,20 +15399,20 @@ try {
       } else if (rawLower.contains('session_invalid') ||
           rawLower.contains('http_401') ||
           rawLower.contains('http_403')) {
-        final bool recovered = await _recoverSessionState(prefs);
-        if (recovered) {
-          reason = localizeTrEn(
-            _lang,
-            'Oturum yenilendi. Lutfen tekrar deneyin.',
-            'Session was refreshed. Please try again.',
-          );
+        final String rejectedSessionId = _extractCookieValue(
+            _latestSessionCookie(fallback: cookie), 'sessionid').trim();
+        await _refreshSessionCookieFromWebViewStore();
+        if (!sameAccount()) return;
+        final String updatedSessionId = _extractCookieValue(
+            savedCookie ?? '', 'sessionid').trim();
+        if (updatedSessionId.isNotEmpty && updatedSessionId != rejectedSessionId) {
+          reason = localizeTrEn(_lang,
+              'Oturum bilgisi değişti. Analizi yeniden başlat.',
+              'The session changed. Start the analysis again.');
         } else {
-          reason = localizeTrEn(
-            _lang,
-            'Oturum dogrulama bekliyor. Lutfen Instagram uygulamasindan dogrulayip tekrar deneyin.',
-            'Session is invalid or waiting for verification. Verify in Instagram app and try again.',
-          );
-          _scheduleIgVerificationGuide('session_invalid');
+          _analysisRejectedSessionId = rejectedSessionId;
+          _analysisContinuation = null;
+          reason = _rejectedAnalysisSessionMessage();
         }
       } else if (rawLower.contains('http_429')) {
         reason = localizeTrEn(
@@ -15433,7 +15483,10 @@ try {
           _progressValue = _progressTarget.clamp(0.0, 1.0);
         });
       }
-      if (isLoggedIn && !_isBanned && _storyTrayRefreshQueued) {
+      if (isLoggedIn &&
+          !_isBanned &&
+          _storyTrayRefreshQueued &&
+          _analysisContinuation == null) {
         // force: the tray load requested during the analysis was deferred,
         // so it must run now even inside the 45-minute quick-refresh gap
         // (otherwise stories only appeared after restarting the app).
@@ -15448,6 +15501,12 @@ try {
       }
     }
   }
+
+  String _rejectedAnalysisSessionMessage() => localizeTrEn(
+        _lang,
+        'Instagram oturumu reddetti. Instagram’da güvenlik uyarısı varsa doğrula, ardından VERDICT’te çıkış yapıp yeniden giriş yap.',
+        'Instagram rejected the session. Resolve any security alerts in Instagram, then log out and back in to VERDICT.',
+      );
 
   int? _parseHttpErrorCode(String raw) {
     final RegExpMatch? match =
@@ -16026,7 +16085,7 @@ if (response.statusCode == 429) {
     return null;
   }
 
-  Future<int> _fetchPagedData(
+  Future<String?> _fetchPagedData(
       {required String userId,
       required String cookie,
       required String ua,
@@ -16034,23 +16093,13 @@ if (response.statusCode == 429) {
       required int totalExpected,
       required Map<String, String> targetMap,
       Function(int count)? onProgress,
+      String? startCursor,
+      bool Function()? isCancelled,
       int? maxPages}) async {
     final String endpoint = type == 'followers'
         ? 'friendships/$userId/followers'
         : 'friendships/$userId/following';
-    // Force web-only usage to lock identity to Mobile Web UA
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    final String accountUserId = _currentAccountUserId();
-    final Map<String, dynamic>? savedCursorState =
-        _readFetchCursorState(prefs, userId: accountUserId);
-    final String? savedCursorType =
-        savedCursorState?['type']?.toString().trim();
-    final String? savedCursor = savedCursorState?['cursor']?.toString().trim();
-
-    String? nextMaxId =
-        savedCursorType == type && savedCursor != null && savedCursor.isNotEmpty
-            ? savedCursor
-            : null;
+    String? nextMaxId = startCursor;
     bool hasNext = true;
     int currentCount = targetMap.length;
     String? terminalError;
@@ -16112,6 +16161,7 @@ if (response.statusCode == 429) {
     }
 
     while (hasNext) {
+      if (isCancelled?.call() == true) return null;
       pageIndex++;
       if (pageLimit != null && pageIndex > pageLimit) break;
 
@@ -16214,7 +16264,8 @@ if (response.statusCode == 429) {
           throw Exception(terminalError);
         }
 
-        final List users = data['users'] is List ? data['users'] : const [];
+        final dynamic users = data['users'];
+        if (users is! List) throw Exception('invalid_payload');
         for (final dynamic u in users) {
           if (u is! Map) continue;
           final String username = (u['username'] ?? '').toString().trim();
@@ -16260,20 +16311,9 @@ if (response.statusCode == 429) {
         if (totalExpected > 0 && currentCount >= totalExpected) {
           hasNext = false;
         }
-        if (applyChunkLimit &&
+        if (hasNext && applyChunkLimit &&
             currentCount - sessionStartCount >= sessionChunkLimit) {
-          if (nextMaxId != null && nextMaxId.isNotEmpty) {
-            await _storeFetchCursorState(
-              prefs,
-              userId: accountUserId,
-              type: type,
-              cursor: nextMaxId,
-              fetchedCount: currentCount,
-              pageCount: pageIndex,
-            );
-          }
-          _fetchChunkStopRequested = true;
-          hasNext = false;
+          return nextMaxId;
         }
         if (hasNext && pageIndex % longWaitIntervalPages == 0) {
           await Future.delayed(Duration(
@@ -16314,12 +16354,7 @@ if (response.statusCode == 429) {
       }
     }
 
-    if (!applyChunkLimit || !hasNext) {
-      if (!_fetchChunkStopRequested) {
-        await _clearFetchCursorState(prefs, userId: accountUserId);
-      }
-    }
-    return currentCount;
+    return null;
   }
 
   Future<void> _handleLoginSuccess(dynamic result) async {
@@ -16363,6 +16398,8 @@ if (response.statusCode == 429) {
       return;
     }
     final String username = usernameRaw;
+    _analysisRejectedSessionId = null;
+    _analysisContinuation = null;
 
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -16411,10 +16448,7 @@ if (response.statusCode == 429) {
     if (_isBanned) return;
     _storyTrayRefreshQueued = false;
     await _loadStoredData();
-    unawaited(_refreshData(
-      startProcessingImmediately: true,
-      skipStartPrompt: true,
-    ));
+    unawaited(_refreshData(skipStartPrompt: true));
   }
 
   Future<void> _processData(
@@ -16610,7 +16644,7 @@ if (response.statusCode == 429) {
       'leftFollowing=${storedLeftFollowing.length}',
     );
     _hasAnalyzed = true;
-    _loadStoredData();
+    await _loadStoredData();
   }
 
   String _resolveAppUserAgent(String candidateUserAgent) {
@@ -16690,53 +16724,6 @@ if (response.statusCode == 429) {
     String? userId,
   }) async {
     await prefs.setBool(_accountScopedKey(key, userId: userId), value);
-  }
-
-  Map<String, dynamic>? _readFetchCursorState(
-    SharedPreferences prefs, {
-    String? userId,
-  }) {
-    final String raw =
-        (prefs.getString(_accountScopedKey('fetch_cursor', userId: userId)) ??
-                '')
-            .trim();
-    if (raw.isEmpty) return null;
-    try {
-      final dynamic decoded = jsonDecode(raw);
-      if (decoded is Map) {
-        return decoded.map((key, value) => MapEntry(key.toString(), value));
-      }
-    } catch (_) {}
-    return <String, dynamic>{'type': '', 'cursor': raw};
-  }
-
-  Future<void> _storeFetchCursorState(
-    SharedPreferences prefs, {
-    required String userId,
-    required String type,
-    required String cursor,
-    required int fetchedCount,
-    required int pageCount,
-  }) async {
-    if (userId.trim().isEmpty || cursor.trim().isEmpty) return;
-    await _setAccountPrefString(
-      prefs,
-      'fetch_cursor',
-      jsonEncode(<String, dynamic>{
-        'type': type,
-        'cursor': cursor,
-        'fetched_count': fetchedCount,
-        'page_count': pageCount,
-      }),
-      userId: userId,
-    );
-  }
-
-  Future<void> _clearFetchCursorState(
-    SharedPreferences prefs, {
-    required String userId,
-  }) async {
-    await prefs.remove(_accountScopedKey('fetch_cursor', userId: userId));
   }
 
   String? _headerValueIgnoreCase(Map<String, String> headers, String name) {
@@ -17466,7 +17453,7 @@ if (response.statusCode == 429) {
     if (!canSeeDiagnostics && cleanDetails.isNotEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(_t('analysis_failed_reason', {
-          'reason': _t('analysis_failed_hint'),
+          'reason': reason,
         })),
         duration: const Duration(seconds: 5),
         backgroundColor: _storySnackColor(tone: 'error'),
