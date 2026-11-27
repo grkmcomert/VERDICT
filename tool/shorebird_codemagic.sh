@@ -3,45 +3,65 @@ set -euo pipefail
 
 bash tool/check_shorebird.sh
 mode="${1:-}"
+# Require the dependency snapshots used for the target release.
+test -f pubspec.lock && test -f ios/Podfile.lock || {
+  echo 'Missing dependency lockfiles. Restore the target release lockfiles.' >&2
+  exit 1
+}
 case "$mode" in
   release|validate-release)
-    [[ "${BUILD_NAME:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid BUILD_NAME'; exit 1; }
-    [[ "${SHOREBIRD_BUILD_NUMBER:-}" =~ ^[1-9][0-9]*$ ]] || {
-      echo "Uygulama surumu: $BUILD_NAME. build_number alanina yalnizca pozitif tam sayi gir (ornegin 38); surum numarasini yazma."
-      exit 1
-    }
+    BUILD_NAME="$(sed -nE 's/^version:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+)(\+[0-9]+)?[[:space:]]*$/\1/p' pubspec.yaml)"
+    [[ "$BUILD_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid version in pubspec.yaml'; exit 1; }
+    [[ "${SHOREBIRD_BUILD_NUMBER:-}" =~ ^[1-9][0-9]*$ ]] || { echo 'Enter a positive integer build number.'; exit 1; }
     target_version="$BUILD_NAME+$SHOREBIRD_BUILD_NUMBER"
-    if [[ "$mode" == validate-release ]]; then
-      echo "Uygulama surumu: $BUILD_NAME; derleme numarasi: $SHOREBIRD_BUILD_NUMBER"
-      exit 0
-    fi
+    FULL_ICON_FONT=true
     ;;
   patch|validate-patch)
     [[ "${RELEASE_VERSION:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]] || { echo 'Enter the exact release_version, including +build number.'; exit 1; }
     [[ "${PATCH_TRACK:-}" == staging || "${PATCH_TRACK:-}" == stable ]] || { echo 'Invalid patch track'; exit 1; }
-    # Environment values are strings. Accept boolean casing from CI/API
-    # callers and trim surrounding whitespace, including CRLF line endings.
     dry_run_value="${PATCH_DRY_RUN:-}"
     dry_run_value="${dry_run_value#"${dry_run_value%%[![:space:]]*}"}"
     dry_run_value="${dry_run_value%"${dry_run_value##*[![:space:]]}"}"
     case "$dry_run_value" in
       [Tt][Rr][Uu][Ee]) PATCH_DRY_RUN=true ;;
       [Ff][Aa][Ll][Ss][Ee]) PATCH_DRY_RUN=false ;;
-      *) echo 'Invalid dry_run value. Select true (validate only) or false (publish). Empty or unresolved values are not accepted.' >&2; exit 1 ;;
+      *) echo 'Invalid dry_run value: select true or false.' >&2; exit 1 ;;
     esac
-    test -f ios/Podfile.lock || { echo 'Restore pubspec.lock and ios/Podfile.lock from the release build artifacts first.'; exit 1; }
-    target_version="$RELEASE_VERSION"
-    if [[ "$mode" == validate-patch ]]; then
-      echo "Patch target: $target_version; track: $PATCH_TRACK; dry_run: $PATCH_DRY_RUN"
-      exit 0
+    # Build 38 predates the current native setCookies implementation.
+    if [[ "$RELEASE_VERSION" == "38.0.0+38" ]]; then
+      echo '38.0.0+38 is incompatible with current native code. Create a new release without reverting cookie support.' >&2
+      exit 1
     fi
+    FULL_ICON_FONT="${PATCH_FULL_ICON_FONT:-true}"
+    case "$FULL_ICON_FONT" in
+      true|false) ;;
+      *) echo 'Invalid full_icon_font value.' >&2; exit 1 ;;
+    esac
+    target_version="$RELEASE_VERSION"
     ;;
   *) echo 'Usage: bash tool/shorebird_codemagic.sh release|validate-release|patch|validate-patch'; exit 1 ;;
 esac
 
-# Optional overrides must stay identical for the release and all its patches.
-# With no overrides, retain the existing defaults compiled into the Dart code.
+# Keep RevenueCat overrides identical to the release; never print their values.
+if [[ -n "${REVENUECAT_IOS_API_KEY:-}" && "$REVENUECAT_IOS_API_KEY" != appl_* ]]; then
+  echo 'REVENUECAT_IOS_API_KEY must be a production App Store SDK key.' >&2
+  exit 1
+fi
+
+echo "Target: $target_version; full icon font: $FULL_ICON_FONT"
+if [[ "$mode" == validate-* ]]; then
+  if [[ "$mode" == validate-patch ]]; then
+    echo "Track: $PATCH_TRACK; dry run: $PATCH_DRY_RUN"
+  fi
+  exit 0
+fi
+
+# New releases keep all MaterialIcons glyphs. Existing releases must use the
+# same font option they were originally built with.
 dart_args=(--)
+if [[ "$FULL_ICON_FONT" == true ]]; then
+  dart_args+=(--no-tree-shake-icons)
+fi
 for key_name in REVENUECAT_IOS_API_KEY REVENUECAT_ANDROID_API_KEY; do
   if [[ -n "${!key_name:-}" ]]; then
     dart_args+=("--dart-define=$key_name=${!key_name}")
@@ -49,10 +69,21 @@ for key_name in REVENUECAT_IOS_API_KEY REVENUECAT_ANDROID_API_KEY; do
 done
 
 mkdir -p shorebird-build-info/ios
+cp pubspec.lock shorebird-build-info/pubspec.before.lock
+cp ios/Podfile.lock shorebird-build-info/ios/Podfile.before.lock
+save_build_info() {
+  cp pubspec.lock shorebird-build-info/pubspec.lock || true
+  cp ios/Podfile.lock shorebird-build-info/ios/Podfile.lock || true
+  cp shorebird.yaml shorebird-build-info/shorebird.yaml || true
+  diff -u shorebird-build-info/pubspec.before.lock pubspec.lock > shorebird-build-info/pubspec.diff || true
+  diff -u shorebird-build-info/ios/Podfile.before.lock ios/Podfile.lock > shorebird-build-info/ios/Podfile.diff || true
+}
+trap save_build_info EXIT
 {
   echo "Mode: $mode"
   echo "Release: $target_version"
   echo "Source commit: ${CM_COMMIT:-unknown}"
+  echo "Full icon font: $FULL_ICON_FONT"
   if [[ "$mode" == patch ]]; then
     echo "Track: $PATCH_TRACK; dry run: $PATCH_DRY_RUN"
   fi
@@ -62,24 +93,19 @@ mkdir -p shorebird-build-info/ios
 } > shorebird-build-info/build.txt
 
 if [[ "$mode" == release ]]; then
-  shorebird release ios --confirm \
+  shorebird release ios \
     --build-name="$BUILD_NAME" --build-number="$SHOREBIRD_BUILD_NUMBER" \
     --export-options-plist="$HOME/export_options.plist" "${dart_args[@]}"
 else
-  # Newer Shorebird CLIs reject --confirm on `shorebird patch` ("Could not find
-  # an option named --confirm"), so it is not passed here. The empty-array
-  # expansion form below also works with macOS bash 3.2 under `set -u`.
   patch_args=()
   if [[ "$PATCH_DRY_RUN" == true ]]; then
     patch_args+=(--dry-run)
   fi
+  # Intentionally never use --allow-native-diffs or --allow-asset-diffs.
   shorebird patch ios \
     --release-version="$RELEASE_VERSION" --track="$PATCH_TRACK" \
     --export-options-plist="$HOME/export_options.plist" \
     ${patch_args[@]+"${patch_args[@]}"} "${dart_args[@]}"
 fi
 
-cp pubspec.lock shorebird-build-info/pubspec.lock
-cp ios/Podfile.lock shorebird-build-info/ios/Podfile.lock
-cp shorebird.yaml shorebird-build-info/shorebird.yaml
 echo "Shorebird $mode completed for $target_version."
