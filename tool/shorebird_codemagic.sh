@@ -32,6 +32,11 @@ case "$mode" in
       echo '38.0.0+38 is incompatible with current native code. Create a new release without reverting cookie support.' >&2
       exit 1
     fi
+    PATCH_ALLOW_BUILD_FLAG_DIFFS="${PATCH_ALLOW_BUILD_FLAG_DIFFS:-false}"
+    case "$PATCH_ALLOW_BUILD_FLAG_DIFFS" in
+      true|false) ;;
+      *) echo 'Invalid allow_build_flag_diffs value.' >&2; exit 1 ;;
+    esac
     FULL_ICON_FONT="${PATCH_FULL_ICON_FONT:-true}"
     case "$FULL_ICON_FONT" in
       true|false) ;;
@@ -62,7 +67,8 @@ dart_args=(--)
 if [[ "$FULL_ICON_FONT" == true ]]; then
   dart_args+=(--no-tree-shake-icons)
 fi
-for key_name in REVENUECAT_IOS_API_KEY REVENUECAT_ANDROID_API_KEY; do
+# Android yayında değil: yalnızca iOS anahtarı release ve patch'e define edilir.
+for key_name in REVENUECAT_IOS_API_KEY; do
   if [[ -n "${!key_name:-}" ]]; then
     dart_args+=("--dart-define=$key_name=${!key_name}")
   fi
@@ -100,6 +106,10 @@ else
   patch_args=()
   if [[ "$PATCH_DRY_RUN" == true ]]; then
     patch_args+=(--dry-run)
+  fi
+  # Only on request: accept a --dart-define difference from the release.
+  if [[ "$PATCH_ALLOW_BUILD_FLAG_DIFFS" == true ]]; then
+    patch_args+=(--allow-build-flag-diffs)
   fi
   # Intentionally never use --allow-native-diffs or --allow-asset-diffs.
   shorebird patch ios \
