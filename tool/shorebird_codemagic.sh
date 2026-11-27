@@ -66,13 +66,17 @@ if [[ "$mode" == release ]]; then
     --build-name="$BUILD_NAME" --build-number="$SHOREBIRD_BUILD_NUMBER" \
     --export-options-plist="$HOME/export_options.plist" "${dart_args[@]}"
 else
-  patch_args=(--confirm)
+  # Newer Shorebird CLIs reject --confirm on `shorebird patch` ("Could not find
+  # an option named --confirm"), so it is not passed here. The empty-array
+  # expansion form below also works with macOS bash 3.2 under `set -u`.
+  patch_args=()
   if [[ "$PATCH_DRY_RUN" == true ]]; then
     patch_args+=(--dry-run)
   fi
   shorebird patch ios \
     --release-version="$RELEASE_VERSION" --track="$PATCH_TRACK" \
-    --export-options-plist="$HOME/export_options.plist" "${patch_args[@]}" "${dart_args[@]}"
+    --export-options-plist="$HOME/export_options.plist" \
+    ${patch_args[@]+"${patch_args[@]}"} "${dart_args[@]}"
 fi
 
 cp pubspec.lock shorebird-build-info/pubspec.lock
