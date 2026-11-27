@@ -134,6 +134,13 @@ workflows:
         options:
           - "true"
           - "false"
+      allow_build_flag_diffs:
+        description: "true yaparsan release ile --dart-define farkı kabul edilir. Sadece logdaki uyarı yalnızca REVENUECAT_ANDROID_API_KEY eksik diyorsa kullan."
+        type: choice
+        default: "false"
+        options:
+          - "false"
+          - "true"
       full_icon_font:
         description: "Yeni workflow ile oluşturulan release için true. Eski release için orijinal derlemedeki font ayarıyla eşleşmeli."
         type: choice
@@ -154,6 +161,7 @@ workflows:
         PATCH_TRACK: ${{ inputs.track }}
         PATCH_DRY_RUN: "${{ inputs.dry_run }}"
         PATCH_FULL_ICON_FONT: "${{ inputs.full_icon_font }}"
+        PATCH_ALLOW_BUILD_FLAG_DIFFS: "${{ inputs.allow_build_flag_diffs }}"
         SHOREBIRD_CLI_VERSION: "1.6.147"
     scripts:
       - name: Yama hedefini kontrol et
