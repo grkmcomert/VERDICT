@@ -60,8 +60,6 @@ const int _firestoreTimeoutSeconds =
 const Duration _firestoreTimeout = Duration(seconds: _firestoreTimeoutSeconds);
 const String _firestoreSetupBaseUrl =
     'https://console.cloud.google.com/datastore/setup?project=';
-const String _privacyPolicySourceUrl =
-    'https://raw.githubusercontent.com/grkmcomert/verdict-web/refs/heads/main/privacy-policy.txt';
 const String _appleEulaUrl =
     'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/';
 const MethodChannel _cookieChannel =

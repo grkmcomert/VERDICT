@@ -66,13 +66,22 @@ if [[ "$mode" == release ]]; then
     --build-name="$BUILD_NAME" --build-number="$SHOREBIRD_BUILD_NUMBER" \
     --export-options-plist="$HOME/export_options.plist" "${dart_args[@]}"
 else
-  patch_args=(--confirm)
+  if [[ "$RELEASE_VERSION" == 38.0.1+39 ]]; then
+    if [[ "${REVENUECAT_IOS_API_KEY:-}" != appl_* ]]; then
+      echo 'The 38.0.1+39 patch requires its production RevenueCat iOS key.' >&2
+      exit 1
+    fi
+    dart_args=(--
+      "--dart-define=REVENUECAT_ANDROID_API_KEY=${REVENUECAT_ANDROID_API_KEY:-}"
+      "--dart-define=REVENUECAT_IOS_API_KEY=$REVENUECAT_IOS_API_KEY")
+  fi
+  patch_args=(--no-codesign)
   if [[ "$PATCH_DRY_RUN" == true ]]; then
     patch_args+=(--dry-run)
   fi
   shorebird patch ios \
     --release-version="$RELEASE_VERSION" --track="$PATCH_TRACK" \
-    --export-options-plist="$HOME/export_options.plist" "${patch_args[@]}" "${dart_args[@]}"
+    "${patch_args[@]}" "${dart_args[@]}"
 fi
 
 cp pubspec.lock shorebird-build-info/pubspec.lock
