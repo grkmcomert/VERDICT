@@ -10,7 +10,7 @@ workflows:
 
     inputs:
       build_number:
-        description: "Derleme numarası: yalnızca tam sayı (örnek 38). Uygulama sürümü dosyadan alınır; buraya 38.0.0 yazma. Önceki derlemelerden büyük olmalı."
+        description: "Derleme numarası: App Store ve Shorebird'deki önceki build numaralarından büyük bir tam sayı. Sürüm adı pubspec.yaml dosyasından alınır."
         type: number
       xcode_version: &xcode_input
         description: Xcode sürümü (sonraki yamalarda aynı sürümü kullan)
@@ -31,20 +31,20 @@ workflows:
           - yolver_dist
 
       vars:
-        BUILD_NAME: "38.0.0"
         SHOREBIRD_BUILD_NUMBER: "${{ inputs.build_number }}"
         BUNDLE_ID: "com.grkmcomert.unfollowerscurrent"
+        SHOREBIRD_CLI_VERSION: "1.6.147"
 
     scripts:
       - name: Sürüm ve derleme numarasını kontrol et
         script: bash tool/shorebird_codemagic.sh validate-release
       - &shorebird_install
-        name: Shorebird kurulumu
+        name: Sabit Shorebird CLI kurulumu
         script: |
           set -euo pipefail
           bash tool/check_shorebird.sh
-          curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/shorebirdtech/install/main/install.sh | bash
-          echo "PATH=$HOME/.shorebird/bin:$PATH" >> "$CM_ENV"
+          git clone --depth 1 --branch "v$SHOREBIRD_CLI_VERSION" https://github.com/shorebirdtech/shorebird.git "$HOME/.shorebird-verdict"
+          echo "PATH=$HOME/.shorebird-verdict/bin:$PATH" >> "$CM_ENV"
 
       - name: Bundle ID Kontrol
         script: |
@@ -90,7 +90,7 @@ workflows:
       - &ios_signing
         name: iOS Code Signing Ayarla
         script: |
-          xcode-project use-profiles
+          xcode-project use-profiles --custom-export-options='{"manageAppVersionAndBuildNumber":false}'
 
       - name: Shorebird Signed IPA Release
         script: bash tool/shorebird_codemagic.sh release
@@ -118,9 +118,8 @@ workflows:
       app_store_connect: verdict-ios-release
     inputs:
       release_version:
-        description: Kullanıcıdaki tam Shorebird sürümü (mevcut sürüm 38.0.0+38)
+        description: "Yeni release oluşturulduktan sonra Shorebird Console'daki tam sürümü gir (örnek: 38.0.1+40)."
         type: string
-        default: "38.0.0+38"
       track:
         description: staging test içindir; stable kullanıcıya gönderir
         type: choice
@@ -130,7 +129,13 @@ workflows:
           - stable
       dry_run:
         description: Yayımlamadan yalnızca derleme kontrolü yap
-        # Keep a literal string when Codemagic exports this input to the shell.
+        type: choice
+        default: "true"
+        options:
+          - "true"
+          - "false"
+      full_icon_font:
+        description: "Yeni workflow ile oluşturulan release için true. Eski release için orijinal derlemedeki font ayarıyla eşleşmeli."
         type: choice
         default: "true"
         options:
@@ -148,6 +153,8 @@ workflows:
         RELEASE_VERSION: ${{ inputs.release_version }}
         PATCH_TRACK: ${{ inputs.track }}
         PATCH_DRY_RUN: "${{ inputs.dry_run }}"
+        PATCH_FULL_ICON_FONT: "${{ inputs.full_icon_font }}"
+        SHOREBIRD_CLI_VERSION: "1.6.147"
     scripts:
       - name: Yama hedefini kontrol et
         script: bash tool/shorebird_codemagic.sh validate-patch
