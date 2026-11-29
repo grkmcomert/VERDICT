@@ -37,8 +37,14 @@ case "$mode" in
       true|false) ;;
       *) echo 'Invalid allow_build_flag_diffs value.' >&2; exit 1 ;;
     esac
-    FULL_ICON_FONT="${PATCH_FULL_ICON_FONT:-true}"
+    FULL_ICON_FONT="${PATCH_FULL_ICON_FONT:-auto}"
     case "$FULL_ICON_FONT" in
+      auto)
+        FULL_ICON_FONT=true
+        if [[ "$RELEASE_VERSION" == 38.0.1+39 ]]; then
+          FULL_ICON_FONT=false
+        fi
+        ;;
       true|false) ;;
       *) echo 'Invalid full_icon_font value.' >&2; exit 1 ;;
     esac
@@ -67,7 +73,18 @@ dart_args=(--)
 if [[ "$FULL_ICON_FONT" == true ]]; then
   dart_args+=(--no-tree-shake-icons)
 fi
-# Android yayında değil: yalnızca iOS anahtarı release ve patch'e define edilir.
+# New iOS releases only need the iOS override.
+if [[ "$mode" == patch && "$target_version" == 38.0.1+39 ]]; then
+  # Build 39 recorded an empty Android override and an explicit iOS key.
+  dart_args+=(--dart-define=REVENUECAT_ANDROID_API_KEY=)
+  if [[ -z "${REVENUECAT_IOS_API_KEY:-}" ]]; then
+    REVENUECAT_IOS_API_KEY="$(sed -nE "/'REVENUECAT_IOS_API_KEY',/{n;s/^  defaultValue: '(appl_[[:alnum:]]+)',\$/\1/p;}" lib/main.dart)"
+    if [[ -z "$REVENUECAT_IOS_API_KEY" ]]; then
+      echo 'Build 39 requires the same RevenueCat iOS SDK key used by the release.' >&2
+      exit 1
+    fi
+  fi
+fi
 for key_name in REVENUECAT_IOS_API_KEY; do
   if [[ -n "${!key_name:-}" ]]; then
     dart_args+=("--dart-define=$key_name=${!key_name}")

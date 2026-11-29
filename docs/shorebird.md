@@ -18,9 +18,10 @@ Codemagic build 19 çıktısı (`VERDICT_19_artifacts.zip`) kontrol edildi:
 - Kaynak commit: `db3dd6fe7a89d454a9dce75fb9cb82daeeb39e16`.
 
 Bu çıktının `pubspec.lock` ve `ios/Podfile.lock` dosyaları projeye aktarıldı.
-Yama hedefinin varsayılanı `38.0.0+38`; Xcode ve CocoaPods bu derlemenin
-sürümlerine sabitlendi. Güncellenen dosyalar Codemagic'in kaynak deposuna da
-aktarılmalı. İndirilen `shorebird.yaml` projedekiyle aynı; yeniden kurulum yok.
+Bu derlemeye güncel cookie koduyla yama gönderilemez. `38.0.1+39` IPA'sı
+Xcode `26.6` (17F113), CocoaPods `1.17.0` ve küçültülmüş Material Icons
+fontuyla oluşturuldu. Güncel Codemagic varsayılanları bu araç sürümlerini kullanır.
+İndirilen `shorebird.yaml` projedekiyle aynı; yeniden kurulum yok.
 IPA oluşması, TestFlight yüklemesinin veya mağaza yayınının tamamlandığını
 tek başına doğrulamaz; App Store Connect üzerinde kontrol et.
 
@@ -44,11 +45,9 @@ API anahtarını kaynak dosyalara yazma.
 1. **Start new build** → **VERDICT Shorebird Release - App Store Upload** seç.
 2. `build_number`: App Store'a daha önce gönderilenlerden büyük bir tam sayı gir
    (örneğin `38`). Bu alana `38.0.0` yazma; alan derleme sayacıdır.
-   Sürüm adı mevcut ayarla `38.0.0` olur. Değiştirmek gerekirse YAML'daki
-   `BUILD_NAME` değerini güncelle.
-3. `xcode_version` mevcut sürüm için `26.4.1` olarak ayarlı. Derleme sonrasında
-   `shorebird-build-info/build.txt` içindeki gerçek Xcode sürümünü kaydet;
-   sonraki yamalarda aynı sürümü seç.
+   Sürüm adı `pubspec.yaml` dosyasından alınır.
+3. Derleme sonrasında `shorebird-build-info/build.txt` içindeki Xcode ve
+   CocoaPods sürümlerini kaydet. Sonraki yamalarda aynı sürümleri seç.
 4. Akış Shorebird release oluşturur ve imzalı IPA'yı mevcut App Store Connect
    bağlantısıyla TestFlight'a yükler. TestFlight/mağaza dağıtımını tamamla.
 5. Build artifacts içindeki `shorebird-build-info/pubspec.lock` ve
@@ -61,8 +60,12 @@ API anahtarını kaynak dosyalara yazma.
 1. Herhangi bir Dart dosyasındaki düzeltmeyi yapıp Codemagic'in kaynak deposuna
    aktar. Yama için uygulamanın sürüm/build numarasını artırma.
 2. **Start new build** → **VERDICT Shorebird Patch - Internetten Kod Guncelle** seç.
-3. Mevcut sürüm için `release_version=38.0.0+38` ve `xcode_version=26.4.1`
-   hazır gelir. İleride farklı release'i yamalarken o sürümün değerlerini kullan.
+3. `release_version` alanına Shorebird Console'daki hedef iOS sürümünü gir.
+   `38.0.1+39` için `xcode_version=26.6`, `cocoapods_version=1.17.0`
+   ve `full_icon_font=auto` kullan. Başka bir release için derleme kaydındaki
+   araç sürümlerini seç. `full_icon_font=auto`, build 39'da küçültülmüş fontu,
+   yeni Codemagic release'lerinde tam fontu seçer. Başka bir eski release
+   küçültülmüş fontla oluşturulmuşsa `false` seç.
 4. İlk kontrol için `dry_run=true` bırak: derler ve uyumluluğu kontrol eder,
    yama yayımlamaz. Yayınlamak için `dry_run=false` seç.
    Bu alan `true` / `false` seçenekli bir listedir. Eski bir build'i yeniden
@@ -71,7 +74,7 @@ API anahtarını kaynak dosyalara yazma.
    `dry_run` değerini logda gösterir.
 5. `track=staging` test yamasıdır, normal mağaza kullanıcılarına gitmez.
    Gerçek iPhone'da Mac üzerinden
-   `shorebird preview --platforms=ios --release-version=38.0.0+38 --track=staging`
+   `shorebird preview --platforms=ios --release-version=38.0.1+39 --track=staging`
    ile test edilebilir. Test edilen kaynak commit'ini sabit tut.
 6. Aynı test edilmiş kodu `dry_run=false`, `track=stable` ile çalıştırınca
    kullanıcılara yama gider. Bu workflow App Store'a IPA yüklemez.
@@ -91,9 +94,9 @@ yama kapsamı dışındadır. Native/asset farklarını zorla kabul eden bayrakl
 kullanılmaz. Bağımlılık değişikliklerini yeni release olarak ele al.
 
 Release ve patch aynı RevenueCat ayarlarıyla derlenmelidir. Codemagic'teki
-`REVENUECAT_IOS_API_KEY` / `REVENUECAT_ANDROID_API_KEY` değişkenleri mevcut `1`
-grubundan her iki akışa da alınır. Shorebird anahtarı `shorebird` grubundan alınır.
-Bu değerleri o release'in yamaları boyunca değiştirme.
+`REVENUECAT_IOS_API_KEY` mevcut `1` grubundan alınır. Build 39 yaması o
+release'te kaydedilmiş boş Android değerini de geçirir. Shorebird anahtarı
+`shorebird` grubundan alınır. iOS anahtarını o release'in yamaları boyunca değiştirme.
 
 Kullanıcı normal şekilde uygulamayı açar. Updater arka planda yamayı indirir,
 sonraki uygulama başlangıcında uygular. Arka plandan öne gelmek her zaman yeni

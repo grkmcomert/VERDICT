@@ -14536,7 +14536,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                 ),
               ],
               if (showCount && locked)
-                Icon(Icons.lock_rounded,
+                Icon(Icons.lock_outline,
                     color: Colors.amber.shade600, size: 26),
               if (showCount && !locked)
                 Text(count,

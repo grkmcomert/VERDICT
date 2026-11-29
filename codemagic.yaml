@@ -15,14 +15,18 @@ workflows:
       xcode_version: &xcode_input
         description: Xcode sürümü (sonraki yamalarda aynı sürümü kullan)
         type: string
-        default: "26.4.1"
+        default: "26.6"
+      cocoapods_version: &cocoapods_input
+        description: CocoaPods sürümü (release ile aynı sürümü kullan)
+        type: string
+        default: "1.17.0"
 
     environment:
       groups:
         - shorebird
         - "1"
       xcode: ${{ inputs.xcode_version }}
-      cocoapods: "1.16.2"
+      cocoapods: ${{ inputs.cocoapods_version }}
 
       ios_signing: &verdict_app_store_signing
         provisioning_profiles:
@@ -118,7 +122,7 @@ workflows:
       app_store_connect: verdict-ios-release
     inputs:
       release_version:
-        description: "Yeni release oluşturulduktan sonra Shorebird Console'daki tam sürümü gir (örnek: 38.0.1+40)."
+        description: "Shorebird Console'daki tam iOS release sürümü (örnek: 38.0.1+39)."
         type: string
       track:
         description: staging test içindir; stable kullanıcıya gönderir
@@ -142,19 +146,26 @@ workflows:
           - "false"
           - "true"
       full_icon_font:
-        description: "Yeni workflow ile oluşturulan release için true. Eski release için orijinal derlemedeki font ayarıyla eşleşmeli."
+        description: "auto, 38.0.1+39 için küçültülmüş fontu ve yeni release'ler için tam fontu kullanır."
         type: choice
-        default: "true"
+        default: auto
         options:
+          - auto
           - "true"
           - "false"
       xcode_version: *xcode_input
+      cocoapods_version: *cocoapods_input
+    labels:
+      - "Release ${{ inputs.release_version }}"
+      - "Xcode ${{ inputs.xcode_version }}"
+      - "CocoaPods ${{ inputs.cocoapods_version }}"
+      - "Full icon font ${{ inputs.full_icon_font }}"
     environment:
       groups:
         - shorebird
         - "1"
       xcode: ${{ inputs.xcode_version }}
-      cocoapods: "1.16.2"
+      cocoapods: ${{ inputs.cocoapods_version }}
       ios_signing: *verdict_app_store_signing
       vars:
         RELEASE_VERSION: ${{ inputs.release_version }}
