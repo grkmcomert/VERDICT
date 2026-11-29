@@ -33,7 +33,6 @@ import 'telemetry_service.dart';
 import 'tr_en_phrase_localizations.dart';
 import 'did_you_know_phrase_localizations.dart';
 import 'privacy_policy_localizations.dart';
-import 'instagram_export.dart';
 import 'growth_history.dart';
 
 final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
@@ -7080,14 +7079,48 @@ class _DashboardScreenState extends State<DashboardScreen>
         .toSet();
   }
 
+  // user_info is throttled (HTTP 429) for some accounts for a long time.
+  // current_user is the same request the startup session check already makes,
+  // and it returns the account's own username.
+  Future<String?> _fetchUsernameFromCurrentUser(
+      String userId, String cookie, String userAgent) async {
+    try {
+      final response = await http
+          .get(
+            Uri.parse(
+                'https://www.instagram.com/api/v1/accounts/current_user/?edit=true'),
+            headers: _buildWebHeaders(cookie, userAgent,
+                dsUserId: userId, igWwwClaim: _igWwwClaimToken),
+          )
+          .timeout(const Duration(seconds: 8));
+      _refreshSessionCookieFromResponseHeaders(
+        response.headers,
+        requestCookie: cookie,
+      );
+      if (response.statusCode != 200) return null;
+      final payload = jsonDecode(_safeResponseBody(response));
+      final profile = payload is Map ? payload['user'] : null;
+      if (profile is! Map) return null;
+      if ((profile['pk'] ?? profile['id']).toString() != userId) return null;
+      final String name = profile['username']?.toString().trim() ?? '';
+      return _isPlaceholderUsername(name) ? null : name;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _refreshUsernameForBanCheckIfNeeded({bool force = false}) async {
     if (!isLoggedIn || savedUserId == null || savedCookie == null) return;
     if (!force && !_isPlaceholderUsername(currentUsername)) return;
 
     final account = savedUserId!;
     try {
-      final info = await _fetchUserInfoRaw(account, savedCookie!, _resolveUserAgent());
-      final fetched = info?['username']?.toString().trim() ?? '';
+      final String ua = _resolveUserAgent();
+      String fetched = await _fetchUsernameFromCurrentUser(account, savedCookie!, ua) ?? '';
+      if (_isPlaceholderUsername(fetched)) {
+        final info = await _fetchUserInfoRaw(account, savedCookie!, ua);
+        fetched = info?['username']?.toString().trim() ?? '';
+      }
       if (_isPlaceholderUsername(fetched)) return;
       final prefs = await SharedPreferences.getInstance();
       if (!mounted || !isLoggedIn || savedUserId != account) return;
@@ -11065,7 +11098,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                       onPressed: () => unawaited(
                                         _refreshRevenueCatDebugInfo(langCode),
                                       ),
-                                      icon: const Icon(Icons.sync_rounded),
+                                      icon: const Icon(Icons.flash_on_rounded),
                                       label: const Text(
                                         'Refresh RC',
                                         maxLines: 1,
@@ -12326,7 +12359,6 @@ class _DashboardScreenState extends State<DashboardScreen>
       isLoggedIn = false;
       _isBanned = false;
       _hasAnalyzed = false;
-      _welcomeHandle = '';
       _analysisUsed = false;
       currentUsername = "";
       savedCookie = null;
@@ -12788,17 +12820,10 @@ class _DashboardScreenState extends State<DashboardScreen>
                             const SizedBox(height: 30),
                           ] else ...[
                             Column(children: [
-                              if (isLoggedIn)
+                              if (isLoggedIn && _analysisAccessLabel.isNotEmpty)
                                 Text(_analysisAccessLabel),
                               const SizedBox(height: 10),
                               _buildMainButton(isDarkMode),
-                              if (isLoggedIn)
-                                TextButton.icon(
-                                  icon: const Icon(Icons.flash_on_rounded),
-                                  onPressed: _importAnalysis,
-                                  label: Text(localizeTrEn(_lang, 'Instagram arşivinden analiz et',
-                                      'Analyze an Instagram export')),
-                                ),
                               if (isLoggedIn) ...[
                                 const SizedBox(height: 10),
                                 _buildLogoutButton(isDarkMode),
@@ -13338,115 +13363,6 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (hold > Duration.zero) await Future.delayed(hold);
   }
 
-  static const String _exportPickerHtml = r'''<!doctype html>
-<html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light dark">
-<style>html,body{height:100%;margin:0}body{display:flex;align-items:center;justify-content:center;font-family:-apple-system,sans-serif}</style>
-</head><body>
-<input id="f" type="file" accept=".json,application/json" multiple>
-<script>
-function readFile(file){
-  return new Promise(function(resolve, reject){
-    var reader = new FileReader();
-    reader.onload = function(){ resolve({name: file.name, text: String(reader.result)}); };
-    reader.onerror = function(){ reject(reader.error); };
-    reader.readAsText(file);
-  });
-}
-document.getElementById('f').addEventListener('change', function(e){
-  Promise.all(Array.prototype.map.call(e.target.files, readFile))
-    .then(function(rows){ Picker.postMessage(JSON.stringify(rows)); })
-    .catch(function(){ Picker.postMessage('error'); });
-});
-</script></body></html>''';
-
-  Future<List<MapEntry<String, String>>> _pickExportFiles() async {
-    final done = Completer<List<MapEntry<String, String>>>();
-    final controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..addJavaScriptChannel('Picker', onMessageReceived: (message) {
-        if (done.isCompleted) return;
-        try {
-          final rows = jsonDecode(message.message);
-          if (rows is! List) throw const FormatException();
-          done.complete([
-            for (final row in rows)
-              MapEntry<String, String>(row['name'] as String, row['text'] as String),
-          ]);
-        } catch (e) {
-          done.completeError(e);
-        }
-      })
-      ..loadHtmlString(_exportPickerHtml);
-    final navigator = Navigator.of(context);
-    final route = MaterialPageRoute<void>(
-      builder: (_) => Scaffold(
-        appBar: AppBar(),
-        body: WebViewWidget(controller: controller),
-      ),
-    );
-    unawaited(navigator.push(route).then((_) {
-      if (!done.isCompleted) done.complete(const []);
-    }));
-    try {
-      return await done.future;
-    } finally {
-      if (route.isActive) navigator.removeRoute(route);
-    }
-  }
-
-  Future<void> _importAnalysis() async {
-    final account = savedUserId;
-    if (account == null || !isLoggedIn || _isBanned || _analysisStarting || isProcessing) return;
-    _analysisStarting = true;
-    bool processing = false;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      if (!await _requestAnalysisAccess(account, prefs)) return;
-      final name = _isPlaceholderUsername(currentUsername) ? '#$account' : '@$currentUsername';
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(localizeTrEn(_lang, 'Instagram arşivi', 'Instagram export')),
-          content: Text(localizeTrEn(_lang,
-            '$name için tüm zamanları kapsayan JSON arşivini aç. following.json ve tüm followers dosyalarını birlikte seç.',
-            'Extract the all-time JSON export for $name. Select following.json and every followers JSON file together.')),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(_t('cancel'))),
-            TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(localizeTrEn(_lang, 'Dosyaları seç', 'Select files'))),
-          ],
-        ),
-      );
-      if (confirmed != true) return;
-      final files = await _pickExportFiles();
-      if (files.isEmpty) return;
-      final data = InstagramExport();
-      for (final file in files) {
-        data.add(file.key, file.value);
-      }
-      data.validate();
-      if (!mounted || !isLoggedIn || savedUserId != account) return;
-      processing = true;
-      setState(() => isProcessing = true);
-      await _processData(data.followers, data.following);
-      await _setAccountPrefBool(prefs, _freeAnalysisUsedKey, true, userId: account);
-      if (mounted) {
-        setState(() => _analysisUsed = true);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_t('data_updated'))));
-        if (!_isPremium && savedUserId == account) await _showFreeAnalysisExhaustedDialog();
-      }
-    } on FormatException {
-      _showAnalysisWarning(localizeTrEn(_lang, 'Aynı arşivden following.json ve tüm followers JSON dosyalarını seç.',
-          'Select following.json and all followers JSON files from the same export.'));
-    } catch (_) {
-      _showAnalysisWarning(localizeTrEn(_lang, 'Arşiv analizi tamamlanamadı.', 'The export analysis could not be completed.'));
-    } finally {
-      _analysisStarting = false;
-      if (mounted && processing) setState(() => isProcessing = false);
-    }
-  }
-
   Future<void> _refreshData() async {
     if (_isBanned) return;
     if (isProcessing || _analysisStarting) return;
@@ -13470,7 +13386,7 @@ document.getElementById('f').addEventListener('change', function(e){
     return _analysisUsed
         ? localizeTrEn(_lang, 'Ücretsiz analizini kullandın. Yeni analiz için Premium gerekiyor.',
             'You have used your free analysis. Further analyses require Premium.')
-        : localizeTrEn(_lang, '1 ücretsiz analiz hakkın var.', 'You have one free analysis.');
+        : '';
   }
 
   Future<bool> _requestAnalysisAccess(String account, SharedPreferences prefs) async {
@@ -13626,7 +13542,9 @@ document.getElementById('f').addEventListener('change', function(e){
       } catch (error) {
         // Missing profile metadata does not imply an empty relationship list.
         final reason = error.toString();
-        if (!['invalid_json', 'invalid_payload', 'http_404'].any(reason.endsWith)) rethrow;
+        if (!['invalid_json', 'invalid_payload', 'http_404', 'http_429'].any(reason.endsWith)) rethrow;
+        // user_info is throttled on its own. Continue with pagination and keep
+        // the totals unknown (0) so a partial map is never taken as the real total.
         info = {};
       }
 
@@ -15573,7 +15491,6 @@ if (response.statusCode == 429) {
         storedNewFollowers.isNotEmpty;
     if (mounted) {
       setState(() {
-        _welcomeHandle = _accountPrefString(prefs, 'welcome_handle', userId: accountUserId) ?? '';
         _analysisUsed = _freeAnalysisUsed(prefs, userId: accountUserId);
         followersMap = storedFollowers;
         followingMap = storedFollowing;
@@ -15811,46 +15728,16 @@ if (response.statusCode == 429) {
     unawaited(_showIgSecurityVerificationGuide(code));
   }
 
-  String _welcomeHandle = '';
-
   Widget _buildWelcomeBox() {
     final hasProfileName = !_isPlaceholderUsername(currentUsername);
-    final handle = hasProfileName ? currentUsername : _welcomeHandle;
-    if (handle.isNotEmpty) {
-      return _buildInfoBox(Icons.verified_user,
-          _t('welcome', {'username': '@$handle'}), Colors.green);
-    }
-    return TextButton.icon(
-      icon: const Icon(Icons.person_add_alt_1),
-      label: Text(localizeTrEn(_lang, 'Hoş geldiniz · Kullanıcı adını ekle',
-          'Welcome · Add your username')),
-      onPressed: _enterWelcomeHandle,
-    );
-  }
-
-  Future<void> _enterWelcomeHandle() async {
-    final account = savedUserId;
-    if (account == null) return;
-    String input = '';
-    final handle = await showDialog<String>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(builder: (ctx, update) => AlertDialog(
-        title: Text(localizeTrEn(_lang, 'Karşılamada görünecek kullanıcı adı', 'Username for your greeting')),
-        content: TextField(autofocus: true, maxLength: 30, autocorrect: false,
-          decoration: const InputDecoration(prefixText: '@'),
-          onChanged: (value) => update(() => input = value.trim())),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(_t('cancel'))),
-          TextButton(onPressed: RegExp(r'^[a-zA-Z0-9._]{1,30}$').hasMatch(input)
-              ? () => Navigator.pop(ctx, input) : null,
-            child: Text(localizeTrEn(_lang, 'Kaydet', 'Save'))),
-        ],
-      )),
-    );
-    if (handle == null || !mounted || savedUserId != account) return;
-    setState(() => _welcomeHandle = handle);
-    final prefs = await SharedPreferences.getInstance();
-    await _setAccountPrefString(prefs, 'welcome_handle', handle, userId: account);
+    return _buildInfoBox(
+        Icons.verified_user,
+        hasProfileName
+            ? _t('welcome', {'username': '@$currentUsername'})
+            : _t('welcome', {'username': ''})
+                .replaceAll(RegExp(r'[,，、،]\s*$'), '')
+                .trim(),
+        Colors.green);
   }
 
   Widget _buildInfoBox(IconData icon, String text, Color color) {
