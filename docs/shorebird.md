@@ -77,7 +77,10 @@ API anahtarını kaynak dosyalara yazma.
    `shorebird preview --platforms=ios --release-version=38.0.1+39 --track=staging`
    ile test edilebilir. Test edilen kaynak commit'ini sabit tut.
 6. Aynı test edilmiş kodu `dry_run=false`, `track=stable` ile çalıştırınca
-   kullanıcılara yama gider. Bu workflow App Store'a IPA yüklemez.
+   kullanıcılara yama gider. Build 39 için native fark uyarısı alınırsa
+   `dry_run=false`, `track=staging` ile üretilen yamayı iPhone'da dene.
+   Giriş, oturum ve analiz doğrulandıktan sonra aynı yamayı Shorebird
+   Console'dan `stable` kanalına taşı. Bu workflow App Store'a IPA yüklemez.
 
 Bir yama yalnızca hedef release'e uygulanır. Birden fazla Shorebird release'i
 kullanılıyorsa gerekli her release için ayrı yama üret.
@@ -90,8 +93,10 @@ derleyip değişen kodu gönderir; `main.dart` ile sınırlı değildir. Ham kay
 klasörü telefona gönderilmez, kullanılmayan kod derlemede elenebilir.
 
 Swift/Kotlin, native eklentiler, Flutter motoru, izinler ve gömülü görsel/fontlar
-yama kapsamı dışındadır. Native/asset farklarını zorla kabul eden bayraklar
-kullanılmaz. Bağımlılık değişikliklerini yeni release olarak ele al.
+yama kapsamı dışındadır. Build 39'un iOS kaynakları ve bağımlılık kilitleri
+eşleştiğinde staging, yeniden derlenen native dosyalardaki farklara izin verir.
+Cihazda release'in native kodu kullanılır. Shorebird asset farklarını ve diğer
+release'lerdeki native farkları denetlemeye devam eder.
 
 Release ve patch aynı RevenueCat ayarlarıyla derlenmelidir. Codemagic'teki
 `REVENUECAT_IOS_API_KEY` mevcut `1` grubundan alınır. Build 39 yaması o

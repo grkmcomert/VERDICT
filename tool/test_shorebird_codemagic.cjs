@@ -11,10 +11,18 @@ const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'verdict-shorebird-test-')
 const bash = process.env.BASH_BINARY || (process.platform === 'win32'
   ? 'C:/Program Files/Git/bin/bash.exe' : 'bash');
 const harness = `
-xcodebuild() { echo 'Mock Xcode'; }
-pod() { echo 'Mock CocoaPods'; }
+xcodebuild() { printf 'Xcode 26.6\\nBuild version %s\\n' "$MOCK_XCODE_BUILD"; }
+pod() { echo '1.17.0'; }
+git() {
+  case "$1" in
+    ls-tree) echo 'Native build inputs' ;;
+    hash-object) cat > /dev/null; echo "$MOCK_NATIVE_TREE" ;;
+    diff) return "$MOCK_NATIVE_DIFF" ;;
+    *) return 1 ;;
+  esac
+}
 shorebird() { printf '%s\\n' "$@" >> shorebird-args.txt; }
-export -f xcodebuild pod shorebird
+export -f xcodebuild pod git shorebird
 bash tool/shorebird_codemagic.sh "$1"
 `;
 
@@ -32,11 +40,15 @@ try {
     fs.copyFileSync(path.join(repository, name), path.join(fixture, name));
   }
   const argsFile = path.join(fixture, 'shorebird-args.txt');
-  const run = (value, mode, release = '38.0.1+40', font = 'auto') => {
+  const run = (value, mode, release = '38.0.1+40', font = 'auto', overrides = {}) => {
     if (fs.existsSync(argsFile)) fs.unlinkSync(argsFile);
     const env = { ...process.env, SHOREBIRD_TOKEN: 'local-test-only',
       RELEASE_VERSION: release, PATCH_TRACK: 'stable', PATCH_FULL_ICON_FONT: font,
-      PATCH_ALLOW_BUILD_FLAG_DIFFS: 'false' };
+      PATCH_ALLOW_BUILD_FLAG_DIFFS: 'false',
+      MOCK_XCODE_BUILD: '17F113',
+      MOCK_NATIVE_TREE: '9d8968a1c54c9b6961ff5c8dc581bb0cd25997c5',
+      MOCK_NATIVE_DIFF: '0',
+      ...overrides };
     delete env.REVENUECAT_IOS_API_KEY;
     delete env.REVENUECAT_ANDROID_API_KEY;
     delete env.PATCH_DRY_RUN;
@@ -83,6 +95,20 @@ try {
     assert(args.includes('--dart-define=REVENUECAT_IOS_API_KEY=appl_mockSdkKey'));
     assert.equal(args.includes('--no-tree-shake-icons'), fullFont);
     assert(!args.includes('--allow-native-diffs'));
+    assert(!args.includes('--allow-asset-diffs'));
+    checks++;
+  }
+  for (const [release, overrides, allowsNativeDiffs] of [
+    ['38.0.1+39', {}, true],
+    ['38.0.1+39', { MOCK_NATIVE_TREE: 'different' }, false],
+    ['38.0.1+39', { MOCK_NATIVE_DIFF: '1' }, false],
+    ['38.0.1+39', { MOCK_XCODE_BUILD: '17E202' }, false],
+    ['38.0.1+40', {}, false],
+  ]) {
+    const patch = run('true', 'patch', release, 'auto', { PATCH_TRACK: 'staging', ...overrides });
+    assert.equal(patch.status, 0, patch.stderr || patch.stdout);
+    const args = fs.readFileSync(argsFile, 'utf8').trim().split(/\r?\n/);
+    assert.equal(args.includes('--allow-native-diffs'), allowsNativeDiffs);
     assert(!args.includes('--allow-asset-diffs'));
     checks++;
   }

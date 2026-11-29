@@ -128,7 +128,19 @@ else
   if [[ "$PATCH_ALLOW_BUILD_FLAG_DIFFS" == true ]]; then
     patch_args+=(--allow-build-flag-diffs)
   fi
-  # Intentionally never use --allow-native-diffs or --allow-asset-diffs.
+  # Build 39 was produced on a different CI image. Allow rebuilt native
+  # binaries on staging only when the toolchain, sources from ad33bb5,
+  # and lockfiles from the release artifacts are in use. The two excluded
+  # files are edited by the shared localization and signing steps.
+  if [[ "$target_version" == 38.0.1+39 && "$PATCH_TRACK" == staging ]] &&
+      grep -qx 'Build version 17F113' shorebird-build-info/build.txt &&
+      grep -qx '1\.17\.0' shorebird-build-info/build.txt &&
+      [[ "$(git ls-tree HEAD -- ios pubspec.yaml pubspec.lock | git hash-object --stdin)" == 9d8968a1c54c9b6961ff5c8dc581bb0cd25997c5 ]] &&
+      git diff --quiet HEAD -- ios pubspec.yaml pubspec.lock \
+        ':(exclude)ios/Runner/Info.plist' ':(exclude)ios/Runner.xcodeproj/project.pbxproj'; then
+    echo 'Build 39: release sources and locks match. Staging will keep the release native binaries.'
+    patch_args+=(--allow-native-diffs)
+  fi
   shorebird patch ios \
     --release-version="$RELEASE_VERSION" --track="$PATCH_TRACK" \
     --export-options-plist="$HOME/export_options.plist" \
