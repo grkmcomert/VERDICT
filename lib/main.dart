@@ -27,6 +27,7 @@ import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'firebase_options.dart';
 import 'ad_consent_flow.dart';
+import 'analysis_access.dart';
 import 'purchases_service.dart';
 import 'telemetry_service.dart';
 import 'tr_en_phrase_localizations.dart';
@@ -8153,7 +8154,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                _t('premium_benefit_no_ads'),
+                _t('premium_main_description'),
                 style: TextStyle(
                   color: isDarkMode ? Colors.white70 : Colors.black54,
                   fontSize: 12,
@@ -8241,6 +8242,12 @@ class _DashboardScreenState extends State<DashboardScreen>
                 icon: Icons.block_rounded,
                 accent: Colors.purple.shade300,
                 text: _t('premium_benefit_no_ads'),
+              ),
+              const SizedBox(height: 8),
+              _buildPremiumBenefit(
+                icon: Icons.all_inclusive_rounded,
+                accent: Colors.lightBlue.shade300,
+                text: _t('premium_benefit_unlimited'),
               ),
               if (purchaseNote.isNotEmpty) ...[
                 const SizedBox(height: 10),
@@ -8493,6 +8500,72 @@ class _DashboardScreenState extends State<DashboardScreen>
     return false;
   }
 
+  Future<bool> _showPremiumGateDialog({
+    required String titleTr,
+    required String titleEn,
+    required String bodyTr,
+    required String bodyEn,
+  }) async {
+    if (!mounted) return false;
+    final bool? goPremium = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: isDarkMode ? const Color(0xFF1A1A1A) : Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Row(
+          children: <Widget>[
+            Icon(Icons.workspace_premium_rounded,
+                color: Colors.amber.shade600, size: 24),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                localizeTrEn(_lang, titleTr, titleEn),
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 16,
+                  color: isDarkMode ? Colors.white : Colors.black,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          localizeTrEn(_lang, bodyTr, bodyEn),
+          style: TextStyle(
+            color: isDarkMode ? Colors.white70 : Colors.black87,
+            height: 1.35,
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(_t('cancel'))),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF833AB4),
+                foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(localizeTrEn(_lang, "Premium'a geç", 'Go Premium')),
+          ),
+        ],
+      ),
+    );
+    if (goPremium != true) return false;
+    return _startPremiumPurchaseFlow();
+  }
+
+  Future<bool> _showFreeAnalysisExhaustedDialog() {
+    _logFirebaseDiagnostic('purchase', 'free analysis exhausted dialog shown');
+    return _showPremiumGateDialog(
+      titleTr: 'Ücretsiz analiz hakkın bitti',
+      titleEn: 'Your free analysis is used up',
+      bodyTr:
+          "Her hesap için 1 ücretsiz analiz hakkı var ve bu hesapta kullanıldı. Yeni analiz yapmak için Premium gerekiyor. Premium'da bekleme süresi ve reklam yok.",
+      bodyEn:
+          'Every account gets 1 free analysis and this account has used it. A new analysis needs Premium. Premium has no waiting time and no ads.',
+    );
+  }
+
   bool _freeAnalysisUsed(SharedPreferences prefs, {String? userId}) {
     if (prefs.getBool(_accountScopedKey(_freeAnalysisUsedKey, userId: userId)) ==
         true) {
@@ -8520,14 +8593,14 @@ class _DashboardScreenState extends State<DashboardScreen>
     });
   }
 
-  Future<void> _maybeShowPremiumNudge({bool afterAnalysis = false}) async {
+  Future<void> _maybeShowPremiumNudge() async {
     if (!mounted || _adsDisabled || _isAdminUser || _isBanned) return;
-    if (isProcessing) {
+    if (isProcessing || _analysisStarting) {
       return;
     }
     if (_appLifecycleState != AppLifecycleState.resumed) return;
     // Let the user settle in before the first reminder of a session.
-    if (!afterAnalysis &&
+    if (
         DateTime.now().difference(_premiumNudgeSessionStart) <
             const Duration(seconds: 90)) {
       return;
@@ -12717,11 +12790,10 @@ class _DashboardScreenState extends State<DashboardScreen>
                           ] else ...[
                             Column(children: [
                               if (isLoggedIn)
-                                Text(_analysisUsed ? _analysisUsedMessage : localizeTrEn(
-                                    _lang, '1 analiz hakkın var.', 'You have one analysis available.')),
+                                Text(_analysisAccessLabel),
                               const SizedBox(height: 10),
                               _buildMainButton(isDarkMode),
-                              if (isLoggedIn && !_analysisUsed)
+                              if (isLoggedIn)
                                 TextButton.icon(
                                   icon: const Icon(Icons.file_open_outlined),
                                   onPressed: _importAnalysis,
@@ -12845,7 +12917,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                   cardColor,
                   textColor,
                   showCount: false,
-                  subtitle: _t('premium_benefit_no_ads'),
+                  subtitle: _t('premium_benefit_unlimited'),
                   iconWidget: SizedBox(
                     width: 40,
                     height: 40,
@@ -13051,7 +13123,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             offset: const Offset(0, 8))
       ]),
       child: ElevatedButton.icon(
-        onPressed: _isClearingData || (isLoggedIn && _analysisUsed)
+        onPressed: _isClearingData
             ? null
             : (isLoggedIn
                 ? () =>
@@ -13274,15 +13346,15 @@ class _DashboardScreenState extends State<DashboardScreen>
     bool processing = false;
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (!mounted || savedUserId != account || _freeAnalysisUsed(prefs, userId: account)) return;
+      if (!await _requestAnalysisAccess(account, prefs)) return;
       final name = _isPlaceholderUsername(currentUsername) ? '#$account' : '@$currentUsername';
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(localizeTrEn(_lang, 'Instagram arşivi', 'Instagram export')),
           content: Text(localizeTrEn(_lang,
-            '$name için tüm zamanları kapsayan JSON arşivini aç. following.json ve tüm followers dosyalarını birlikte seç. Başarılı analiz bir hakkını kullanır.',
-            'Extract the all-time JSON export for $name. Select following.json and every followers JSON file together. A successful analysis uses your one analysis.')),
+            '$name için tüm zamanları kapsayan JSON arşivini aç. following.json ve tüm followers dosyalarını birlikte seç.',
+            'Extract the all-time JSON export for $name. Select following.json and every followers JSON file together.')),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(_t('cancel'))),
             TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(localizeTrEn(_lang, 'Dosyaları seç', 'Select files'))),
@@ -13307,6 +13379,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       if (mounted) {
         setState(() => _analysisUsed = true);
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_t('data_updated'))));
+        if (!_isPremium && savedUserId == account) await _showFreeAnalysisExhaustedDialog();
       }
     } on FormatException {
       _showAnalysisWarning(localizeTrEn(_lang, 'Aynı arşivden following.json ve tüm followers JSON dosyalarını seç.',
@@ -13324,7 +13397,10 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (isProcessing || _analysisStarting) return;
     _analysisStarting = true;
     try {
-      await _performAnalysis();
+      final account = savedUserId;
+      if (account == null) return;
+      final prefs = await SharedPreferences.getInstance();
+      if (await _requestAnalysisAccess(account, prefs)) await _performAnalysis(account);
     } finally {
       _analysisStarting = false;
     }
@@ -13332,9 +13408,28 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   bool _analysisStarting = false;
   bool _analysisUsed = false;
-  String get _analysisUsedMessage => localizeTrEn(_lang,
-      'Bu hesabın analiz hakkı kullanıldı.', 'This account has used its analysis.');
-  Future<void> _performAnalysis() async {
+  String get _analysisAccessLabel {
+    if (_isPremium) {
+      return localizeTrEn(_lang, 'Premium · Sınırsız analiz', 'Premium · Unlimited analyses');
+    }
+    return _analysisUsed
+        ? localizeTrEn(_lang, 'Ücretsiz analizini kullandın. Yeni analiz için Premium gerekiyor.',
+            'You have used your free analysis. Further analyses require Premium.')
+        : localizeTrEn(_lang, '1 ücretsiz analiz hakkın var.', 'You have one free analysis.');
+  }
+
+  Future<bool> _requestAnalysisAccess(String account, SharedPreferences prefs) async {
+    if (!mounted || !isLoggedIn || savedUserId != account) return false;
+    final allowed = await allowAnalysis(
+      premium: _isPremium,
+      freeAnalysisUsed: _freeAnalysisUsed(prefs, userId: account),
+      requestPremium: () async =>
+          await _showFreeAnalysisExhaustedDialog() && PurchasesService.instance.isPremium.value,
+    );
+    return allowed && mounted && isLoggedIn && savedUserId == account;
+  }
+
+  Future<void> _performAnalysis(String account) async {
     _logFirebaseDiagnostic(
       'analysis',
       'refreshData start: isLoggedIn=$isLoggedIn '
@@ -13439,11 +13534,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       _scheduleIgVerificationGuide('session_invalid');
       return;
     }
-    if (_freeAnalysisUsed(prefs, userId: userId)) {
-      stopProcessingUi();
-      if (mounted) _showAnalysisWarning(_analysisUsedMessage);
-      return;
-    }
+    if (!mounted || !isLoggedIn || userId != account || savedUserId != account) return;
     final String uaToUse = _resolveUserAgent();
     _storyTrayRefreshQueued = _watchStoriesEnabled;
     final Duration? analysisSafetyDelay = _remainingAnalysisSafetyDelay();
@@ -13463,8 +13554,10 @@ class _DashboardScreenState extends State<DashboardScreen>
 
     if (!mounted) return;
     startProcessingUi();
+    bool completed = false;
     Future<void> spendFreeAnalysis() async {
       await _setAccountPrefBool(prefs, _freeAnalysisUsedKey, true, userId: userId);
+      completed = true;
       if (mounted && savedUserId == userId) setState(() => _analysisUsed = true);
     }
 
@@ -13937,12 +14030,8 @@ class _DashboardScreenState extends State<DashboardScreen>
         // (otherwise stories only appeared after restarting the app).
         _queueQuickStoryTrayRefresh(force: true, delay: Duration.zero);
       }
-      if (_hasAnalyzed && !_adsDisabled) {
-        // A finished analysis is the best moment to mention Premium (once
-        // the "data updated" snackbar has had its turn).
-        Future<void>.delayed(const Duration(seconds: 9), () {
-          if (mounted) unawaited(_maybeShowPremiumNudge(afterAnalysis: true));
-        });
+      if (completed && mounted && savedUserId == userId && !_isPremium) {
+        await _showFreeAnalysisExhaustedDialog();
       }
     }
   }
