@@ -33,7 +33,6 @@ import 'telemetry_service.dart';
 import 'tr_en_phrase_localizations.dart';
 import 'did_you_know_phrase_localizations.dart';
 import 'privacy_policy_localizations.dart';
-import 'package:file_selector/file_selector.dart';
 import 'instagram_export.dart';
 import 'growth_history.dart';
 
@@ -12795,7 +12794,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                               _buildMainButton(isDarkMode),
                               if (isLoggedIn)
                                 TextButton.icon(
-                                  icon: const Icon(Icons.file_open_outlined),
+                                  icon: const Icon(Icons.flash_on_rounded),
                                   onPressed: _importAnalysis,
                                   label: Text(localizeTrEn(_lang, 'Instagram arşivinden analiz et',
                                       'Analyze an Instagram export')),
@@ -13339,6 +13338,64 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (hold > Duration.zero) await Future.delayed(hold);
   }
 
+  static const String _exportPickerHtml = r'''<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<style>html,body{height:100%;margin:0}body{display:flex;align-items:center;justify-content:center;font-family:-apple-system,sans-serif}</style>
+</head><body>
+<input id="f" type="file" accept=".json,application/json" multiple>
+<script>
+function readFile(file){
+  return new Promise(function(resolve, reject){
+    var reader = new FileReader();
+    reader.onload = function(){ resolve({name: file.name, text: String(reader.result)}); };
+    reader.onerror = function(){ reject(reader.error); };
+    reader.readAsText(file);
+  });
+}
+document.getElementById('f').addEventListener('change', function(e){
+  Promise.all(Array.prototype.map.call(e.target.files, readFile))
+    .then(function(rows){ Picker.postMessage(JSON.stringify(rows)); })
+    .catch(function(){ Picker.postMessage('error'); });
+});
+</script></body></html>''';
+
+  Future<List<MapEntry<String, String>>> _pickExportFiles() async {
+    final done = Completer<List<MapEntry<String, String>>>();
+    final controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..addJavaScriptChannel('Picker', onMessageReceived: (message) {
+        if (done.isCompleted) return;
+        try {
+          final rows = jsonDecode(message.message);
+          if (rows is! List) throw const FormatException();
+          done.complete([
+            for (final row in rows)
+              MapEntry<String, String>(row['name'] as String, row['text'] as String),
+          ]);
+        } catch (e) {
+          done.completeError(e);
+        }
+      })
+      ..loadHtmlString(_exportPickerHtml);
+    final navigator = Navigator.of(context);
+    final route = MaterialPageRoute<void>(
+      builder: (_) => Scaffold(
+        appBar: AppBar(),
+        body: WebViewWidget(controller: controller),
+      ),
+    );
+    unawaited(navigator.push(route).then((_) {
+      if (!done.isCompleted) done.complete(const []);
+    }));
+    try {
+      return await done.future;
+    } finally {
+      if (route.isActive) navigator.removeRoute(route);
+    }
+  }
+
   Future<void> _importAnalysis() async {
     final account = savedUserId;
     if (account == null || !isLoggedIn || _isBanned || _analysisStarting || isProcessing) return;
@@ -13362,13 +13419,11 @@ class _DashboardScreenState extends State<DashboardScreen>
         ),
       );
       if (confirmed != true) return;
-      final files = await openFiles(acceptedTypeGroups: const [
-        XTypeGroup(label: 'JSON', extensions: ['json'], mimeTypes: ['application/json'], uniformTypeIdentifiers: ['public.json']),
-      ]);
+      final files = await _pickExportFiles();
       if (files.isEmpty) return;
       final data = InstagramExport();
       for (final file in files) {
-        data.add(file.name, await file.readAsString());
+        data.add(file.key, file.value);
       }
       data.validate();
       if (!mounted || !isLoggedIn || savedUserId != account) return;
@@ -15762,11 +15817,11 @@ if (response.statusCode == 429) {
     final hasProfileName = !_isPlaceholderUsername(currentUsername);
     final handle = hasProfileName ? currentUsername : _welcomeHandle;
     if (handle.isNotEmpty) {
-      return _buildInfoBox(Icons.account_circle_outlined,
+      return _buildInfoBox(Icons.verified_user,
           _t('welcome', {'username': '@$handle'}), Colors.green);
     }
     return TextButton.icon(
-      icon: const Icon(Icons.account_circle_outlined),
+      icon: const Icon(Icons.person_add_alt_1),
       label: Text(localizeTrEn(_lang, 'Hoş geldiniz · Kullanıcı adını ekle',
           'Welcome · Add your username')),
       onPressed: _enterWelcomeHandle,
