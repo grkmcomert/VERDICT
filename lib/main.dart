@@ -32,6 +32,8 @@ import 'telemetry_service.dart';
 import 'tr_en_phrase_localizations.dart';
 import 'did_you_know_phrase_localizations.dart';
 import 'privacy_policy_localizations.dart';
+import 'package:file_selector/file_selector.dart';
+import 'instagram_export.dart';
 import 'growth_history.dart';
 
 final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
@@ -2667,7 +2669,6 @@ class _DashboardScreenState extends State<DashboardScreen>
   Timer? _countdownTimer;
   Timer? _legalHoldTimer;
   Timer? _consentWatchTimer;
-  Timer? _bannerRetryTimer;
   Timer? _headerBannerRetryTimer;
   Timer? _storyAutoTimer;
 
@@ -2808,33 +2809,14 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   Timer? _progressPumpTimer;
-  bool _isEntryInterstitialInFlight = false;
-  bool _isEntryInterstitialPreloadInFlight = false;
-  Timer? _entryInterstitialPrefetchRetryTimer;
-  Timer? _entryInterstitialPrefetchTimeoutTimer;
-  bool _isBannerLoadInFlight = false;
   bool _isHeaderBannerLoadInFlight = false;
-  int _bannerLoadAttempt = 0;
-  int _bannerConsecutiveFailures = 0;
   int _headerBannerConsecutiveFailures = 0;
-  int _entryInterstitialPrefetchFailureCount = 0;
-  DateTime? _bannerBackoffUntil;
-  bool _isRewardedLoading = false;
-  bool _justWatchedReward = false;
-  DateTime? _lastEntryInterstitialShown;
   bool _fetchChunkStopRequested = false;
-  // True when the rewarded ad was closed without a reward and that is why the
-  // running analysis is being abandoned (as opposed to a chunk-limit stop).
-  bool _analysisAbortedByAd = false;
   // Chunked fetch resume used to throw away every page fetched before the
   // stop (the maps are local to _refreshData), so a 1000+ account could never
   // finish. Keep it off until the partial maps are persisted as well.
   static const bool _enableFetchChunkResume = false;
 
-  static const int _entryInterstitialMinIntervalSeconds = 180;
-  static const int _entryInterstitialMaxDailyLimit = 3;
-  static const int _entryInterstitialFirstEligibleDetailOpen = 4;
-  static const int _entryInterstitialDetailOpenInterval = 4;
 
   static const List<String> _supportedLanguageCodes = <String>[
     'tr',
@@ -2954,10 +2936,7 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   String _lang = 'tr';
 
-  NativeAd? _bannerAd;
   BannerAd? _headerBannerAd;
-  InterstitialAd? _entryInterstitialAd;
-  bool _isAdLoaded = false;
   bool _isHeaderBannerLoaded = false;
   bool _adsHidden = false;
   bool _removeAllAds = false;
@@ -2983,38 +2962,11 @@ class _DashboardScreenState extends State<DashboardScreen>
   String _lastObservedPurchaseError = '';
   int _igRequestSequence = 0;
 
-  static const String _bannerAdUnitIdAndroid =
-      'ca-app-pub-7480771330660307/7647068689';
-  static const String _bannerAdUnitIdIos =
-      'ca-app-pub-7480771330660307/7647068689';
   static const String _headerBannerAdUnitIdAndroid =
       'ca-app-pub-7480771330660307/9017777173';
   static const String _headerBannerAdUnitIdIos =
       'ca-app-pub-7480771330660307/9017777173';
-  static const String _analysisRewardedAdUnitIdAndroid =
-      'ca-app-pub-7480771330660307/1330858844';
-  static const String _analysisRewardedAdUnitIdIos =
-      'ca-app-pub-7480771330660307/1330858844';
-  static const String _storyRewardedAdUnitIdAndroid =
-      'ca-app-pub-7480771330660307/2420482147';
-  static const String _storyRewardedAdUnitIdIos =
-      'ca-app-pub-7480771330660307/2420482147';
-  static const String _entryInterstitialAdUnitIdAndroid =
-      'ca-app-pub-7480771330660307/2420482147';
-  static const String _entryInterstitialAdUnitIdIos =
-      'ca-app-pub-7480771330660307/2420482147';
-  static const double _nativeAdSlotHeightAndroid = 292;
-  static const double _nativeAdSlotHeightIos = 304;
   static const Duration _headerBannerRetryDelay = Duration(seconds: 25);
-  static const Duration _bannerAggressiveRetryInterval = Duration(seconds: 25);
-  static const Duration _bannerSingleAttemptTimeout = Duration(seconds: 10);
-  static const Duration _rewardedSingleAttemptTimeout = Duration(seconds: 15);
-  static const Duration _rewardedAggressiveRetryInterval = Duration(seconds: 6);
-  static const Duration _rewardedRetryMaxWindow = Duration(seconds: 18);
-  static const Duration _rewardedShownSafetyTimeout = Duration(minutes: 2);
-  static const Duration _entryInterstitialLoadTimeout = Duration(seconds: 15);
-  static const Duration _entryInterstitialPrefetchRetryBase =
-      Duration(seconds: 25);
   static const Duration _igRequestTimeout = Duration(seconds: 12);
   static const Duration _igRetryBaseDelay = Duration(milliseconds: 900);
   static const Duration _igSafetyCooldownDefault = Duration(minutes: 35);
@@ -3023,11 +2975,8 @@ class _DashboardScreenState extends State<DashboardScreen>
   static const Duration _igSafetyCooldown429Fallback = Duration(minutes: 60);
   static const Duration _igVerificationPromptCooldown = Duration(minutes: 3);
   static const Duration _analysisSafetyMinGap = Duration.zero;
-  // No waiting time between analyses any more. Access is decided by the free
-  // analysis right plus Premium (see _hasPremiumAccess), not by a timer.
   static const Duration _analysisCooldown = Duration.zero;
   static const String _freeAnalysisUsedKey = 'free_analysis_used';
-  static const Duration _storyGateCooldown = Duration(hours: 24);
   static const Duration _deltaForceFullInterval = Duration(hours: 48);
   static const Duration _firestoreAuthTimeout = Duration(seconds: 12);
   static const Duration _firestoreRestTimeout = Duration(seconds: 12);
@@ -3038,10 +2987,6 @@ class _DashboardScreenState extends State<DashboardScreen>
       'analysis_snapshot_version_v2';
   static const String _analysisSnapshotVersionValue = 'v2';
   static const String _analysisWindowCountKey = 'analysis_window_count';
-  static const String _storyWindowCountKey = 'story_window_count';
-  static const String _storyLastViewTimeKey = 'story_last_view_time_ms';
-  static const String _photoWindowCountKey = 'photo_window_count';
-  static const String _photoLastViewTimeKey = 'photo_last_view_time_ms';
   static const String _analysisBaselineReadyKey = 'analysis_baseline_ready_v2';
   static const String _analysisBaselineFollowersTotalKey =
       'analysis_baseline_followers_total_v2';
@@ -6852,7 +6797,6 @@ class _DashboardScreenState extends State<DashboardScreen>
       if (!mounted) return;
       _checkRatingDialog();
       await _maybeLoadBannerAfterConsent();
-      unawaited(_prefetchEntryInterstitialAd());
       _startPremiumNudgeTimer();
       unawaited(() async {
         await _waitForAdConsentFlow();
@@ -6889,7 +6833,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         unawaited(TelemetryService.instance.recordSeen());
         _queueQuickStoryTrayRefresh();
       }
-      if (!_adsDisabled && (!_isAdLoaded || !_isHeaderBannerLoaded)) {
+      if (!_adsDisabled && !_isHeaderBannerLoaded) {
         unawaited(_maybeLoadBannerAfterConsent());
       }
     } else {
@@ -7085,37 +7029,21 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   void _disposeBannerAd() {
-    _bannerRetryTimer?.cancel();
-    _bannerRetryTimer = null;
     _headerBannerRetryTimer?.cancel();
     _headerBannerRetryTimer = null;
-    _entryInterstitialPrefetchRetryTimer?.cancel();
-    _entryInterstitialPrefetchRetryTimer = null;
-    _entryInterstitialPrefetchTimeoutTimer?.cancel();
-    _entryInterstitialPrefetchTimeoutTimer = null;
     _consentWatchTimer?.cancel();
     _consentWatchTimer = null;
-    _isBannerLoadInFlight = false;
     _isHeaderBannerLoadInFlight = false;
-    _bannerConsecutiveFailures = 0;
     _headerBannerConsecutiveFailures = 0;
-    _entryInterstitialPrefetchFailureCount = 0;
-    _bannerBackoffUntil = null;
-    try {
-      _bannerAd?.dispose();
-    } catch (_) {}
     try {
       _headerBannerAd?.dispose();
     } catch (_) {}
-    _bannerAd = null;
     _headerBannerAd = null;
     if (mounted) {
       setState(() {
-        _isAdLoaded = false;
         _isHeaderBannerLoaded = false;
       });
     } else {
-      _isAdLoaded = false;
       _isHeaderBannerLoaded = false;
     }
   }
@@ -7156,23 +7084,16 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (!isLoggedIn || savedUserId == null || savedCookie == null) return;
     if (!force && !_isPlaceholderUsername(currentUsername)) return;
 
+    final account = savedUserId!;
     try {
-      final info = await _fetchUserInfoRaw(
-          savedUserId!, savedCookie!, _resolveUserAgent());
-      final String? fetched = info?['username']?.toString().trim();
-      if (fetched == null || fetched.isEmpty) return;
-
+      final info = await _fetchUserInfoRaw(account, savedCookie!, _resolveUserAgent());
+      final fetched = info?['username']?.toString().trim() ?? '';
+      if (_isPlaceholderUsername(fetched)) return;
       final prefs = await SharedPreferences.getInstance();
-      if (mounted) {
-        setState(() => currentUsername = fetched);
-      } else {
-        currentUsername = fetched;
-      }
+      if (!mounted || !isLoggedIn || savedUserId != account) return;
+      setState(() => currentUsername = fetched);
       await _setAccountPrefString(
-        prefs,
-        'session_username',
-        fetched,
-        userId: savedUserId,
+        prefs, 'session_username', fetched, userId: account,
       );
     } catch (_) {}
   }
@@ -7343,31 +7264,16 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   void _disableAdsForUser() {
-    _bannerRetryTimer?.cancel();
-    _bannerRetryTimer = null;
     _headerBannerRetryTimer?.cancel();
     _headerBannerRetryTimer = null;
-    _entryInterstitialPrefetchRetryTimer?.cancel();
-    _entryInterstitialPrefetchRetryTimer = null;
-    _entryInterstitialPrefetchTimeoutTimer?.cancel();
-    _entryInterstitialPrefetchTimeoutTimer = null;
     _consentWatchTimer?.cancel();
     _consentWatchTimer = null;
-    _isBannerLoadInFlight = false;
     _isHeaderBannerLoadInFlight = false;
-    _isEntryInterstitialPreloadInFlight = false;
-    _bannerConsecutiveFailures = 0;
     _headerBannerConsecutiveFailures = 0;
-    _entryInterstitialPrefetchFailureCount = 0;
-    try {
-      _bannerAd?.dispose();
-    } catch (_) {}
     try {
       _headerBannerAd?.dispose();
     } catch (_) {}
-    _bannerAd = null;
     _headerBannerAd = null;
-    _isAdLoaded = false;
     _isHeaderBannerLoaded = false;
     _adsHidden = true;
   }
@@ -7385,10 +7291,9 @@ class _DashboardScreenState extends State<DashboardScreen>
       return;
     }
     Future<bool> tryLoadBanner() async {
-      final bool nativeBusy = _isAdLoaded || _isBannerLoadInFlight;
       final bool headerBusy =
           _isHeaderBannerLoaded || _isHeaderBannerLoadInFlight;
-      if (!mounted || _adsDisabled || (nativeBusy && headerBusy)) {
+      if (!mounted || _adsDisabled || headerBusy) {
         return false;
       }
       try {
@@ -7400,10 +7305,6 @@ class _DashboardScreenState extends State<DashboardScreen>
             startedAnyLoad = true;
             await _loadHeaderBannerAd();
           }
-          if (!_isAdLoaded && !_isBannerLoadInFlight) {
-            startedAnyLoad = true;
-            await _loadBannerAd();
-          }
           return startedAnyLoad;
         }
       } catch (_) {}
@@ -7411,12 +7312,12 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
 
     final bool loadTriggered = await tryLoadBanner();
-    if (loadTriggered || _isAdLoaded || _adsDisabled || !mounted) return;
+    if (loadTriggered || _isHeaderBannerLoaded || _adsDisabled || !mounted) return;
 
     if (_consentWatchTimer != null && _consentWatchTimer!.isActive) return;
     _consentWatchTimer?.cancel();
     _consentWatchTimer = Timer.periodic(const Duration(seconds: 2), (t) async {
-      if (!mounted || _adsDisabled || _isAdLoaded) {
+      if (!mounted || _adsDisabled || _isHeaderBannerLoaded) {
         t.cancel();
         if (identical(_consentWatchTimer, t)) _consentWatchTimer = null;
         return;
@@ -7428,54 +7329,6 @@ class _DashboardScreenState extends State<DashboardScreen>
       }
     });
   }
-
-  Duration _nextBannerRetryDelay({
-    int? code,
-    String message = '',
-  }) {
-    _bannerConsecutiveFailures = min(_bannerConsecutiveFailures + 1, 12);
-    final String lower = message.toLowerCase();
-
-    if (code == 1 &&
-        (lower.contains('too many recently failed requests') ||
-            lower.contains('wait a few seconds'))) {
-      const Duration penalty = Duration(seconds: 15);
-      _bannerBackoffUntil = DateTime.now().add(penalty);
-      return penalty;
-    }
-
-    if (code == 3 || lower.contains('no fill')) {
-      return Duration(seconds: min(75, 25 + _bannerConsecutiveFailures * 8));
-    }
-
-    if (code == 2 || lower.contains('network')) {
-      return const Duration(seconds: 25);
-    }
-
-    return Duration(seconds: min(60, 20 + _bannerConsecutiveFailures * 5));
-  }
-
-  void _scheduleBannerRetry({Duration? delay}) {
-    if (!mounted || _adsDisabled || _isAdLoaded) return;
-    if (_consentWatchTimer != null && _consentWatchTimer!.isActive) return;
-    Duration retryDelay = delay ?? _bannerAggressiveRetryInterval;
-    final DateTime? backoffUntil = _bannerBackoffUntil;
-    if (backoffUntil != null) {
-      final Duration left = backoffUntil.difference(DateTime.now());
-      if (left <= Duration.zero) {
-        _bannerBackoffUntil = null;
-      } else if (left > retryDelay) {
-        retryDelay = left;
-      }
-    }
-    _bannerRetryTimer?.cancel();
-    _bannerRetryTimer = Timer(retryDelay, () {
-      _bannerRetryTimer = null;
-      if (!mounted || _adsDisabled || _isAdLoaded) return;
-      unawaited(_loadBannerAd());
-    });
-  }
-
   bool _isAdNoFillError(Object error) {
     final int? code = _tryAdErrorCode(error);
     final String message = _tryAdErrorMessage(error).toLowerCase();
@@ -7845,1106 +7698,6 @@ class _DashboardScreenState extends State<DashboardScreen>
     return 'https://$input';
   }
 
-  Future<void> _loadBannerAd() async {
-    if (!await _adConsentFlow.canRequestAds() || !mounted) return;
-    if (_adsDisabled) {
-      _bannerRetryTimer?.cancel();
-      _bannerRetryTimer = null;
-      _isBannerLoadInFlight = false;
-      try {
-        _bannerAd?.dispose();
-      } catch (_) {}
-      _bannerAd = null;
-      if (mounted)
-        setState(() {
-          _isAdLoaded = false;
-        });
-      return;
-    }
-    if (_isAdLoaded || _isBannerLoadInFlight) return;
-    _isBannerLoadInFlight = true;
-    final int attemptId = ++_bannerLoadAttempt;
-
-    final String adUnit =
-        Platform.isAndroid ? _bannerAdUnitIdAndroid : _bannerAdUnitIdIos;
-
-    if (_bannerAd != null) {
-      try {
-        _bannerAd!.dispose();
-      } catch (_) {}
-      _bannerAd = null;
-      _isAdLoaded = false;
-    }
-
-    final bool useNpa = await _shouldUseNonPersonalizedAds();
-    _logAdDebug(
-      'banner',
-      'load_start attempt=$attemptId unit=$adUnit npa=$useNpa',
-    );
-    _bannerAd = NativeAd(
-      adUnitId: adUnit,
-      request: AdRequest(nonPersonalizedAds: useNpa),
-      factoryId: 'adFactoryExample',
-      listener: NativeAdListener(
-        onAdLoaded: (ad) {
-          _isBannerLoadInFlight = false;
-          _bannerConsecutiveFailures = 0;
-          _bannerBackoffUntil = null;
-          _bannerRetryTimer?.cancel();
-          _bannerRetryTimer = null;
-          _consentWatchTimer?.cancel();
-          _consentWatchTimer = null;
-          if (mounted)
-            setState(() {
-              _isAdLoaded = true;
-            });
-        },
-        onAdFailedToLoad: (ad, err) {
-          final Duration retryDelay = _nextBannerRetryDelay(
-            code: _tryAdErrorCode(err),
-            message: _tryAdErrorMessage(err),
-          );
-          _isBannerLoadInFlight = false;
-          ad.dispose();
-          if (mounted)
-            setState(() {
-              _isAdLoaded = false;
-            });
-          _scheduleBannerRetry(delay: retryDelay);
-        },
-      ),
-    );
-
-    try {
-      await _bannerAd!.load().timeout(_bannerSingleAttemptTimeout);
-    } catch (e) {
-      if (!mounted || _adsDisabled || _isAdLoaded) return;
-      if (_isBannerLoadInFlight && attemptId == _bannerLoadAttempt) {
-        _isBannerLoadInFlight = false;
-        final String errorMsg =
-            e is TimeoutException ? 'load_timeout' : e.toString();
-        final Duration retryDelay = _nextBannerRetryDelay(message: errorMsg);
-        _scheduleBannerRetry(delay: retryDelay);
-      }
-    }
-  }
-
-  Future<Map<String, dynamic>> _runSingleRewardedAdAttempt({
-    required String adUnit,
-    required bool useNpa,
-    required Duration attemptTimeout,
-    required int attemptNumber,
-  }) async {
-    if (!await _adConsentFlow.canRequestAds() || !mounted || _adsDisabled) {
-      return {
-        'status': false,
-        'skipped': true,
-        'reason': 'consent_unavailable',
-      };
-    }
-    final bool isInterstitial = adUnit.contains('2420482147');
-    if (isInterstitial) {
-      return _runSingleLegacyRewardedAdAttempt(
-        adUnit: adUnit,
-        useNpa: useNpa,
-        attemptTimeout: attemptTimeout,
-        attemptNumber: attemptNumber,
-      );
-    }
-    return _runSingleNativeRewardedAdAttempt(
-      adUnit: adUnit,
-      useNpa: useNpa,
-      attemptTimeout: attemptTimeout,
-      attemptNumber: attemptNumber,
-    );
-  }
-
-  Future<Map<String, dynamic>> _runSingleNativeRewardedAdAttempt({
-    required String adUnit,
-    required bool useNpa,
-    required Duration attemptTimeout,
-    required int attemptNumber,
-  }) async {
-    final Completer<Map<String, dynamic>> c = Completer<Map<String, dynamic>>();
-    RewardedAd? tempAd;
-    bool attemptClosed = false;
-    bool adWasShown = false;
-    bool rewardEarned = false;
-    late final Timer loadTimeoutTimer;
-    Timer? shownSafetyTimer;
-
-    _logAdDebug(
-      'rewarded',
-      'attempt=$attemptNumber load_start unit=$adUnit timeout_ms=${attemptTimeout.inMilliseconds} npa=$useNpa api=rewarded',
-    );
-
-    void completeAttempt(Map<String, dynamic> value) {
-      if (attemptClosed || c.isCompleted) return;
-      c.complete(value);
-    }
-
-    loadTimeoutTimer = Timer(attemptTimeout, () {
-      if (attemptClosed || c.isCompleted) return;
-      if (adWasShown) return;
-      _logAdDebug(
-        'rewarded',
-        'attempt=$attemptNumber load_timeout',
-        isError: true,
-      );
-      completeAttempt({
-        "status": false,
-        "skipped": true,
-        "reason": "load_timeout",
-        "error": localizeTrEn(_lang, "Zaman asimi", "Timeout"),
-      });
-    });
-
-    RewardedAd.load(
-      adUnitId: adUnit,
-      request: AdRequest(nonPersonalizedAds: useNpa),
-      rewardedAdLoadCallback: RewardedAdLoadCallback(
-        onAdLoaded: (RewardedAd ad) {
-          _logAdDebug(
-            'rewarded',
-            'attempt=$attemptNumber ad_loaded',
-            responseInfo: ad.responseInfo,
-          );
-          if (attemptClosed || c.isCompleted) {
-            try {
-              ad.dispose();
-            } catch (_) {}
-            return;
-          }
-          tempAd = ad;
-          ad.fullScreenContentCallback = FullScreenContentCallback<RewardedAd>(
-            onAdShowedFullScreenContent: (RewardedAd ad) {
-              _logAdDebug(
-                'rewarded',
-                'attempt=$attemptNumber showed',
-                responseInfo: ad.responseInfo,
-              );
-            },
-            onAdDismissedFullScreenContent: (RewardedAd ad) {
-              _hideAdCloseButton();
-              final bool earned = rewardEarned;
-              shownSafetyTimer?.cancel();
-              try {
-                ad.dispose();
-              } catch (_) {}
-              if (attemptClosed || c.isCompleted) return;
-              _logAdDebug(
-                'rewarded',
-                'attempt=$attemptNumber dismissed reward_earned=$earned',
-              );
-              if (earned) {
-                completeAttempt({
-                  "status": true,
-                  "shown": true,
-                });
-                return;
-              }
-              completeAttempt({
-                "status": false,
-                "shown": true,
-                "reason": "reward_not_earned",
-                "error": localizeTrEn(
-                  _lang,
-                  "Odul kazanilmadan reklam kapatildi.",
-                  "Ad closed before reward was earned.",
-                ),
-              });
-            },
-            onAdFailedToShowFullScreenContent: (RewardedAd ad, AdError err) {
-              _hideAdCloseButton();
-              shownSafetyTimer?.cancel();
-              try {
-                ad.dispose();
-              } catch (_) {}
-              if (attemptClosed) return;
-              final ResponseInfo? responseInfo =
-                  _tryAdResponseInfoFromObject(ad);
-              final String detail =
-                  _buildAdErrorDetails(err, responseInfo: responseInfo);
-              _logAdDebug(
-                'rewarded',
-                'attempt=$attemptNumber show_failed',
-                error: err,
-                responseInfo: responseInfo,
-                isError: true,
-              );
-              completeAttempt({
-                "status": false,
-                "skipped": true,
-                "reason": "show_failed",
-                "error": detail,
-              });
-            },
-          );
-          try {
-            if (attemptClosed) return;
-            loadTimeoutTimer.cancel();
-            adWasShown = true;
-            shownSafetyTimer?.cancel();
-            shownSafetyTimer = Timer(_rewardedShownSafetyTimeout, () {
-              if (attemptClosed || c.isCompleted) return;
-              _logAdDebug(
-                'rewarded',
-                'attempt=$attemptNumber show_timeout',
-                isError: true,
-              );
-              completeAttempt({
-                "status": false,
-                "skipped": true,
-                "reason": "show_timeout",
-                "shown": true,
-                "error": localizeTrEn(_lang, "Zaman asimi", "Timeout"),
-              });
-            });
-            ad.show(
-              onUserEarnedReward: (AdWithoutView ad, RewardItem reward) {
-                rewardEarned = true;
-                _logAdDebug(
-                  'rewarded',
-                  'attempt=$attemptNumber reward_earned amount=${reward.amount} type=${_sanitizeAdLogText(reward.type, maxLength: 80)}',
-                );
-              },
-            );
-          } catch (e) {
-            shownSafetyTimer?.cancel();
-            final String errMsg = _buildAdErrorDetails(e);
-            _logAdDebug(
-              'rewarded',
-              'attempt=$attemptNumber show_exception',
-              error: e,
-              isError: true,
-            );
-            completeAttempt({
-              "status": false,
-              "skipped": true,
-              "reason": "show_exception",
-              "error": errMsg,
-            });
-          }
-        },
-        onAdFailedToLoad: (LoadAdError err) {
-          final String detail = _buildAdErrorDetails(err);
-          _logAdDebug(
-            'rewarded',
-            'attempt=$attemptNumber load_failed',
-            error: err,
-            isError: true,
-          );
-          completeAttempt({
-            "status": false,
-            "skipped": true,
-            "reason": "load_failed",
-            "error": detail,
-          });
-        },
-      ),
-    );
-
-    final Map<String, dynamic> result = await c.future;
-    attemptClosed = true;
-    loadTimeoutTimer.cancel();
-    shownSafetyTimer?.cancel();
-
-    try {
-      tempAd?.dispose();
-    } catch (_) {}
-    _logAdDebug(
-      'rewarded',
-      'attempt=$attemptNumber completed status=${result["status"]} shown=${result["shown"]} reason=${result["reason"] ?? "-"} api=rewarded',
-    );
-    return result;
-  }
-
-  Future<Map<String, dynamic>> _runSingleLegacyRewardedAdAttempt({
-    required String adUnit,
-    required bool useNpa,
-    required Duration attemptTimeout,
-    required int attemptNumber,
-  }) async {
-    final Completer<Map<String, dynamic>> c = Completer<Map<String, dynamic>>();
-    InterstitialAd? tempAd;
-    bool attemptClosed = false;
-    bool adWasShown = false;
-    late final Timer loadTimeoutTimer;
-    Timer? shownSafetyTimer;
-
-    _logAdDebug(
-      'rewarded',
-      'attempt=$attemptNumber load_start unit=$adUnit timeout_ms=${attemptTimeout.inMilliseconds} npa=$useNpa api=legacy_interstitial',
-    );
-
-    void completeAttempt(Map<String, dynamic> value) {
-      if (attemptClosed || c.isCompleted) return;
-      c.complete(value);
-    }
-
-    loadTimeoutTimer = Timer(attemptTimeout, () {
-      if (attemptClosed || c.isCompleted) return;
-      if (adWasShown) return;
-      _logAdDebug(
-        'rewarded',
-        'attempt=$attemptNumber load_timeout',
-        isError: true,
-      );
-      completeAttempt({
-        "status": false,
-        "skipped": true,
-        "reason": "load_timeout",
-        "error": localizeTrEn(_lang, "Zaman aşımı", "Timeout"),
-      });
-    });
-
-    InterstitialAd.load(
-      adUnitId: adUnit,
-      request: AdRequest(nonPersonalizedAds: useNpa),
-      adLoadCallback: InterstitialAdLoadCallback(
-        onAdLoaded: (InterstitialAd ad) {
-          _logAdDebug(
-            'rewarded',
-            'attempt=$attemptNumber ad_loaded',
-            responseInfo: ad.responseInfo,
-          );
-          if (attemptClosed || c.isCompleted) {
-            try {
-              ad.dispose();
-            } catch (_) {}
-            return;
-          }
-          tempAd = ad;
-          ad.fullScreenContentCallback = FullScreenContentCallback(
-            onAdDismissedFullScreenContent: (ad) {
-              _hideAdCloseButton();
-              try {
-                ad.dispose();
-              } catch (_) {}
-              if (attemptClosed || c.isCompleted) return;
-              _logAdDebug(
-                'rewarded',
-                'attempt=$attemptNumber dismissed',
-              );
-              completeAttempt({
-                "status": true,
-                "shown": true,
-              });
-            },
-            onAdFailedToShowFullScreenContent: (ad, err) {
-              _hideAdCloseButton();
-              try {
-                ad.dispose();
-              } catch (_) {}
-              if (attemptClosed) return;
-              final ResponseInfo? responseInfo =
-                  _tryAdResponseInfoFromObject(ad);
-              final String detail =
-                  _buildAdErrorDetails(err, responseInfo: responseInfo);
-              final String errMsg = detail;
-              _logAdDebug(
-                'rewarded',
-                'attempt=$attemptNumber show_failed',
-                error: err,
-                responseInfo: responseInfo,
-                isError: true,
-              );
-              completeAttempt({
-                "status": false,
-                "skipped": true,
-                "reason": "show_failed",
-                "error": errMsg,
-              });
-            },
-          );
-          try {
-            if (attemptClosed) return;
-            loadTimeoutTimer.cancel();
-            adWasShown = true;
-            shownSafetyTimer?.cancel();
-            shownSafetyTimer = Timer(_rewardedShownSafetyTimeout, () {
-              if (attemptClosed || c.isCompleted) return;
-              _logAdDebug(
-                'rewarded',
-                'attempt=$attemptNumber show_timeout',
-                isError: true,
-              );
-              completeAttempt({
-                "status": false,
-                "skipped": true,
-                "reason": "show_timeout",
-                "shown": true,
-                "error": localizeTrEn(_lang, "Zaman aşımı", "Timeout"),
-              });
-            });
-            ad.show();
-          } catch (e) {
-            final String errMsg = _buildAdErrorDetails(e);
-            _logAdDebug(
-              'rewarded',
-              'attempt=$attemptNumber show_exception',
-              error: e,
-              isError: true,
-            );
-            completeAttempt({
-              "status": false,
-              "skipped": true,
-              "reason": "show_exception",
-              "error": errMsg,
-            });
-          }
-        },
-        onAdFailedToLoad: (LoadAdError err) {
-          debugPrint("Ad failed to load: $err");
-          final String detail = _buildAdErrorDetails(err);
-          final String errMsg = detail;
-          _logAdDebug(
-            'rewarded',
-            'attempt=$attemptNumber load_failed',
-            error: err,
-            isError: true,
-          );
-          completeAttempt({
-            "status": false,
-            "skipped": true,
-            "reason": "load_failed",
-            "error": errMsg,
-          });
-        },
-      ),
-    );
-
-    final Map<String, dynamic> result = await c.future;
-    attemptClosed = true;
-    loadTimeoutTimer.cancel();
-    shownSafetyTimer?.cancel();
-
-    try {
-      tempAd?.dispose();
-    } catch (_) {}
-    _logAdDebug(
-      'rewarded',
-      'attempt=$attemptNumber completed status=${result["status"]} shown=${result["shown"]} reason=${result["reason"] ?? "-"} api=legacy_interstitial',
-    );
-    return result;
-  }
-
-  Future<Map<String, dynamic>> _showRewardedAdWithResult(
-      {String? adUnitOverride}) async {
-    if (_adsDisabled) {
-      _logAdDebug('rewarded', 'flow_skipped ads_disabled');
-      return {
-        "status": true,
-        "skipped": true,
-        "reason": "ads_disabled",
-      };
-    }
-    if (_isRewardedLoading) {
-      _logAdDebug(
-        'rewarded',
-        'flow_rejected ad_busy (another rewarded flow is active)',
-        isError: true,
-      );
-      return {
-        "status": false,
-        "skipped": true,
-        "reason": "ad_busy",
-      };
-    }
-    if (mounted) {
-      setState(() {
-        _isRewardedLoading = true;
-      });
-    } else {
-      _isRewardedLoading = true;
-    }
-
-    final String adUnit = adUnitOverride ??
-        (Platform.isAndroid
-            ? _analysisRewardedAdUnitIdAndroid
-            : _analysisRewardedAdUnitIdIos);
-
-    final bool useNpa = await _shouldUseNonPersonalizedAds();
-    _logAdDebug(
-      'rewarded',
-      'flow_start unit=$adUnit npa=$useNpa max_window_ms=${_rewardedRetryMaxWindow.inMilliseconds}',
-    );
-    ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? loadingSnack;
-    if (mounted) {
-      final messenger = ScaffoldMessenger.maybeOf(context);
-      if (messenger != null) {
-        messenger.removeCurrentSnackBar(reason: SnackBarClosedReason.hide);
-        final String searchingText =
-            _t('loading_ad').replaceAll('\n', ' ').trim();
-        loadingSnack = messenger.showSnackBar(SnackBar(
-          content: Row(
-            children: [
-              const SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.1,
-                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(searchingText),
-              ),
-            ],
-          ),
-          duration: _rewardedRetryMaxWindow,
-          backgroundColor: _storySnackColor(),
-        ));
-      }
-    }
-
-    final DateTime retryDeadline = DateTime.now().add(_rewardedRetryMaxWindow);
-    const int hardCap = 2;
-    int attempt = 0;
-    Map<String, dynamic> result = {
-      "status": false,
-      "skipped": true,
-      "reason": "load_timeout",
-      "error": localizeTrEn(_lang, "Zaman a\u015f\u0131m\u0131", "Timeout"),
-    };
-    while (attempt < hardCap) {
-      if (_adsDisabled) {
-        result = {
-          "status": true,
-          "skipped": true,
-          "reason": "ads_disabled",
-        };
-        break;
-      }
-
-      final Duration remainingWindow = retryDeadline.difference(DateTime.now());
-      if (remainingWindow <= Duration.zero) break;
-
-      attempt++;
-      _logAdDebug(
-        'rewarded',
-        'attempt=$attempt begin remaining_ms=${remainingWindow.inMilliseconds}',
-      );
-      result = await _runSingleRewardedAdAttempt(
-        adUnit: adUnit,
-        useNpa: useNpa,
-        attemptTimeout: remainingWindow < _rewardedSingleAttemptTimeout
-            ? remainingWindow
-            : _rewardedSingleAttemptTimeout,
-        attemptNumber: attempt,
-      );
-      result["attempt"] = attempt;
-      _logAdDebug(
-        'rewarded',
-        'attempt=$attempt result status=${result["status"]} shown=${result["shown"]} reason=${result["reason"] ?? "-"}',
-      );
-
-      if (result["status"] == true) break;
-      if (result["shown"] == true) break;
-
-      final bool userCaused = _isUserCausedAdFailure(result);
-      final String reason = (result["reason"] ?? '').toString().toLowerCase();
-      if (userCaused || reason == 'reward_not_earned') break;
-
-      final Duration remainingAfterAttempt =
-          retryDeadline.difference(DateTime.now());
-      if (remainingAfterAttempt <= Duration.zero) break;
-      final Duration waitDuration =
-          remainingAfterAttempt < _rewardedAggressiveRetryInterval
-              ? remainingAfterAttempt
-              : _rewardedAggressiveRetryInterval;
-      if (waitDuration > Duration.zero) {
-        _logAdDebug(
-          'rewarded',
-          'attempt=$attempt retry_wait_ms=${waitDuration.inMilliseconds}',
-        );
-        await Future.delayed(waitDuration);
-      }
-    }
-    try {
-      loadingSnack?.close();
-    } catch (_) {}
-
-    if (mounted) {
-      setState(() {
-        _isRewardedLoading = false;
-      });
-    } else {
-      _isRewardedLoading = false;
-    }
-
-    final bool skipped = result["skipped"] == true;
-    if (result["status"] == true && !skipped) {
-      _logAdDebug(
-          'rewarded', 'flow_success attempt=${result["attempt"] ?? "-"}');
-      _clearGoogleAdWarning();
-      try {
-        if (mounted) {
-          setState(() {
-            _justWatchedReward = true;
-          });
-        }
-      } catch (_) {}
-      unawaited(TelemetryService.instance.recordRewardedAdWatched());
-    } else {
-      final String err = (result["error"] ?? '').toString().trim();
-      _logAdDebug(
-        'rewarded',
-        'flow_end_no_fill status=${result["status"]} shown=${result["shown"]} reason=${result["reason"] ?? "-"}',
-        isError: true,
-      );
-      if (err.isNotEmpty) {
-        _setGoogleAdWarning(err);
-      }
-    }
-    return result;
-  }
-
-  void _hideAdCloseButton() {
-    // Intentionally empty - placeholder for future native ad close button hiding
-  }
-
-  Future<void> _prefetchEntryInterstitialAd() async {
-    if (_adsDisabled ||
-        _isEntryInterstitialInFlight ||
-        _isEntryInterstitialPreloadInFlight) {
-      return;
-    }
-    if (_entryInterstitialAd != null) return;
-    if (_entryInterstitialPrefetchRetryTimer != null &&
-        _entryInterstitialPrefetchRetryTimer!.isActive) {
-      return;
-    }
-
-    bool canRequestAds = false;
-    try {
-      canRequestAds = await _adConsentFlow.canRequestAds();
-    } catch (_) {
-      canRequestAds = false;
-    }
-    if (!canRequestAds || _adsDisabled || _isEntryInterstitialInFlight) return;
-
-    _isEntryInterstitialPreloadInFlight = true;
-    _entryInterstitialPrefetchRetryTimer?.cancel();
-    _entryInterstitialPrefetchRetryTimer = null;
-    final String adUnit = Platform.isAndroid
-        ? _entryInterstitialAdUnitIdAndroid
-        : _entryInterstitialAdUnitIdIos;
-
-    void completePrefetchAttempt({
-      Object? retryError,
-      bool loaded = false,
-    }) {
-      _entryInterstitialPrefetchTimeoutTimer?.cancel();
-      _entryInterstitialPrefetchTimeoutTimer = null;
-      _isEntryInterstitialPreloadInFlight = false;
-      if (loaded) {
-        _entryInterstitialPrefetchFailureCount = 0;
-        _entryInterstitialPrefetchRetryTimer?.cancel();
-        _entryInterstitialPrefetchRetryTimer = null;
-        return;
-      }
-      if (retryError != null && _isRetryableAdLoadError(retryError)) {
-        _scheduleEntryInterstitialPrefetchRetry(error: retryError);
-      }
-    }
-
-    try {
-      final bool useNpa = await _shouldUseNonPersonalizedAds();
-      _logAdDebug(
-        'entry_interstitial',
-        'prefetch_start unit=$adUnit npa=$useNpa',
-      );
-      _entryInterstitialPrefetchTimeoutTimer =
-          Timer(_entryInterstitialLoadTimeout, () {
-        if (!_isEntryInterstitialPreloadInFlight ||
-            _entryInterstitialAd != null) return;
-        _logAdDebug(
-          'entry_interstitial',
-          'prefetch_timeout',
-          isError: true,
-        );
-        completePrefetchAttempt(
-            retryError: TimeoutException('prefetch_timeout'));
-      });
-      InterstitialAd.load(
-        adUnitId: adUnit,
-        request: AdRequest(nonPersonalizedAds: useNpa),
-        adLoadCallback: InterstitialAdLoadCallback(
-          onAdLoaded: (InterstitialAd ad) {
-            if (!mounted || _adsDisabled || _isEntryInterstitialInFlight) {
-              try {
-                ad.dispose();
-              } catch (_) {}
-              completePrefetchAttempt();
-              return;
-            }
-            _entryInterstitialAd?.dispose();
-            _entryInterstitialAd = ad;
-            completePrefetchAttempt(loaded: true);
-            ad.fullScreenContentCallback = FullScreenContentCallback(
-              onAdDismissedFullScreenContent: (InterstitialAd ad) {
-                _hideAdCloseButton();
-                try {
-                  ad.dispose();
-                } catch (_) {}
-                if (identical(_entryInterstitialAd, ad)) {
-                  _entryInterstitialAd = null;
-                }
-                unawaited(_prefetchEntryInterstitialAd());
-              },
-              onAdFailedToShowFullScreenContent:
-                  (InterstitialAd ad, AdError err) {
-                _hideAdCloseButton();
-                try {
-                  ad.dispose();
-                } catch (_) {}
-                if (identical(_entryInterstitialAd, ad)) {
-                  _entryInterstitialAd = null;
-                }
-                unawaited(_prefetchEntryInterstitialAd());
-              },
-            );
-            _logAdDebug(
-              'entry_interstitial',
-              'prefetch_loaded',
-              responseInfo: ad.responseInfo,
-            );
-          },
-          onAdFailedToLoad: (LoadAdError err) {
-            _logAdDebug(
-              'entry_interstitial',
-              'prefetch_failed',
-              error: err,
-              isError: true,
-            );
-            completePrefetchAttempt(retryError: err);
-          },
-        ),
-      );
-    } catch (e) {
-      _logAdDebug(
-        'entry_interstitial',
-        'prefetch_exception',
-        error: e,
-        isError: true,
-      );
-      completePrefetchAttempt(retryError: e);
-    }
-  }
-
-  Duration _nextEntryInterstitialPrefetchRetryDelay(Object error) {
-    _entryInterstitialPrefetchFailureCount =
-        min(_entryInterstitialPrefetchFailureCount + 1, 12);
-    if (_isAdNoFillError(error)) {
-      return Duration(
-        seconds: min(90, 25 + _entryInterstitialPrefetchFailureCount * 10),
-      );
-    }
-    if (_isRetryableAdLoadError(error)) {
-      return Duration(
-        seconds: min(75, 25 + _entryInterstitialPrefetchFailureCount * 8),
-      );
-    }
-    return _entryInterstitialPrefetchRetryBase;
-  }
-
-  void _scheduleEntryInterstitialPrefetchRetry({
-    required Object error,
-  }) {
-    if (!mounted ||
-        _adsDisabled ||
-        _entryInterstitialAd != null ||
-        _isEntryInterstitialInFlight) {
-      return;
-    }
-    final Duration delay = _nextEntryInterstitialPrefetchRetryDelay(error);
-    _entryInterstitialPrefetchRetryTimer?.cancel();
-    _entryInterstitialPrefetchRetryTimer = Timer(delay, () {
-      _entryInterstitialPrefetchRetryTimer = null;
-      if (!mounted ||
-          _adsDisabled ||
-          _entryInterstitialAd != null ||
-          _isEntryInterstitialInFlight) {
-        return;
-      }
-      unawaited(_prefetchEntryInterstitialAd());
-    });
-  }
-
-  Future<void> _showEntryInterstitialIfEligible(String placement) async {
-    if (_adsDisabled || _isEntryInterstitialInFlight) return;
-
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    final String todayKey =
-        'ei_date_${DateTime.now().toIso8601String().substring(0, 10)}';
-    final int todayCount = prefs.getInt(todayKey) ?? 0;
-
-    if (todayCount >= _entryInterstitialMaxDailyLimit) {
-      _logAdDebug('entry_interstitial', 'skipped daily_limit_reached');
-      return;
-    }
-
-    if (_lastEntryInterstitialShown != null) {
-      final elapsed = DateTime.now().difference(_lastEntryInterstitialShown!);
-      if (elapsed.inSeconds < _entryInterstitialMinIntervalSeconds) {
-        _logAdDebug('entry_interstitial',
-            'skipped too_recent interval=${elapsed.inSeconds}s');
-        return;
-      }
-    }
-
-    const String detailOpenCountKey = 'entry_interstitial_detail_open_count';
-    final int detailOpenCount = (prefs.getInt(detailOpenCountKey) ?? 0) + 1;
-    await prefs.setInt(detailOpenCountKey, detailOpenCount);
-    final bool cadenceEligible = placement == 'analysis_end' ||
-        (detailOpenCount >= _entryInterstitialFirstEligibleDetailOpen &&
-            (detailOpenCount - _entryInterstitialFirstEligibleDetailOpen) %
-                    _entryInterstitialDetailOpenInterval ==
-                0);
-    if (!cadenceEligible) {
-      _logAdDebug(
-        'entry_interstitial',
-        'skipped cadence detail_open_count=$detailOpenCount',
-      );
-      return;
-    }
-
-    final int totalCount = prefs.getInt('entry_interstitial_total') ?? 0;
-
-    bool canRequestAds = false;
-    try {
-      canRequestAds = await _adConsentFlow.canRequestAds();
-    } catch (_) {
-      canRequestAds = false;
-    }
-    if (!canRequestAds) return;
-
-    _isEntryInterstitialInFlight = true;
-    final Completer<void> flowCompleter = Completer<void>();
-    Timer? loadTimeoutTimer;
-    final String adUnit = Platform.isAndroid
-        ? _entryInterstitialAdUnitIdAndroid
-        : _entryInterstitialAdUnitIdIos;
-
-    void finishFlow() {
-      loadTimeoutTimer?.cancel();
-      if (!flowCompleter.isCompleted) {
-        flowCompleter.complete();
-      }
-    }
-
-    void recordShown() {
-      _lastEntryInterstitialShown = DateTime.now();
-      unawaited(prefs.setInt(todayKey, todayCount + 1));
-      unawaited(prefs.setInt('entry_interstitial_total', totalCount + 1));
-    }
-
-    try {
-      final bool useNpa = await _shouldUseNonPersonalizedAds();
-      final InterstitialAd? cachedAd = _entryInterstitialAd;
-      if (cachedAd != null) {
-        _entryInterstitialAd = null;
-        _logAdDebug(
-          'entry_interstitial',
-          'show_cached placement=$placement unit=$adUnit npa=$useNpa',
-          responseInfo: cachedAd.responseInfo,
-        );
-        cachedAd.fullScreenContentCallback = FullScreenContentCallback(
-          onAdShowedFullScreenContent: (InterstitialAd ad) {
-            recordShown();
-            _logAdDebug(
-              'entry_interstitial',
-              'showed placement=$placement detail_open_count=$detailOpenCount',
-              responseInfo: ad.responseInfo,
-            );
-          },
-          onAdDismissedFullScreenContent: (InterstitialAd ad) {
-            _hideAdCloseButton();
-            _logAdDebug(
-              'entry_interstitial',
-              'dismissed placement=$placement',
-              responseInfo: ad.responseInfo,
-            );
-            try {
-              ad.dispose();
-            } catch (_) {}
-            if (identical(_entryInterstitialAd, ad)) {
-              _entryInterstitialAd = null;
-            }
-            unawaited(_prefetchEntryInterstitialAd());
-            finishFlow();
-          },
-          onAdFailedToShowFullScreenContent: (InterstitialAd ad, AdError err) {
-            _hideAdCloseButton();
-            _logAdDebug(
-              'entry_interstitial',
-              'show_failed placement=$placement',
-              error: err,
-              responseInfo: ad.responseInfo,
-              isError: true,
-            );
-            try {
-              ad.dispose();
-            } catch (_) {}
-            if (identical(_entryInterstitialAd, ad)) {
-              _entryInterstitialAd = null;
-            }
-            unawaited(_prefetchEntryInterstitialAd());
-            finishFlow();
-          },
-        );
-        try {
-          cachedAd.show();
-        } catch (e) {
-          _logAdDebug(
-            'entry_interstitial',
-            'show_exception_cached placement=$placement',
-            error: e,
-            responseInfo: cachedAd.responseInfo,
-            isError: true,
-          );
-          try {
-            cachedAd.dispose();
-          } catch (_) {}
-          finishFlow();
-        }
-        await flowCompleter.future;
-        return;
-      }
-
-      _entryInterstitialAd?.dispose();
-    } catch (_) {}
-    _entryInterstitialAd = null;
-
-    try {
-      final bool useNpa = await _shouldUseNonPersonalizedAds();
-      _logAdDebug(
-        'entry_interstitial',
-        'load_start placement=$placement unit=$adUnit npa=$useNpa',
-      );
-      loadTimeoutTimer = Timer(_entryInterstitialLoadTimeout, () {
-        _logAdDebug(
-          'entry_interstitial',
-          'load_timeout placement=$placement',
-          isError: true,
-        );
-        finishFlow();
-      });
-      InterstitialAd.load(
-        adUnitId: adUnit,
-        request: AdRequest(nonPersonalizedAds: useNpa),
-        adLoadCallback: InterstitialAdLoadCallback(
-          onAdLoaded: (InterstitialAd ad) {
-            if (flowCompleter.isCompleted) {
-              try {
-                ad.dispose();
-              } catch (_) {}
-              return;
-            }
-            loadTimeoutTimer?.cancel();
-            _entryInterstitialAd = ad;
-            ad.fullScreenContentCallback = FullScreenContentCallback(
-              onAdShowedFullScreenContent: (InterstitialAd ad) {
-                recordShown();
-                _logAdDebug(
-                  'entry_interstitial',
-                  'showed placement=$placement detail_open_count=$detailOpenCount',
-                  responseInfo: ad.responseInfo,
-                );
-              },
-              onAdDismissedFullScreenContent: (InterstitialAd ad) {
-                _hideAdCloseButton();
-                _logAdDebug(
-                  'entry_interstitial',
-                  'dismissed placement=$placement',
-                  responseInfo: ad.responseInfo,
-                );
-                try {
-                  ad.dispose();
-                } catch (_) {}
-                if (identical(_entryInterstitialAd, ad)) {
-                  _entryInterstitialAd = null;
-                }
-                unawaited(_prefetchEntryInterstitialAd());
-                finishFlow();
-              },
-              onAdFailedToShowFullScreenContent:
-                  (InterstitialAd ad, AdError err) {
-                _hideAdCloseButton();
-                _logAdDebug(
-                  'entry_interstitial',
-                  'show_failed placement=$placement',
-                  error: err,
-                  responseInfo: ad.responseInfo,
-                  isError: true,
-                );
-                try {
-                  ad.dispose();
-                } catch (_) {}
-                if (identical(_entryInterstitialAd, ad)) {
-                  _entryInterstitialAd = null;
-                }
-                unawaited(_prefetchEntryInterstitialAd());
-                finishFlow();
-              },
-            );
-            _logAdDebug(
-              'entry_interstitial',
-              'loaded placement=$placement',
-              responseInfo: ad.responseInfo,
-            );
-            try {
-              ad.show();
-            } catch (e) {
-              _logAdDebug(
-                'entry_interstitial',
-                'show_exception placement=$placement',
-                error: e,
-                responseInfo: ad.responseInfo,
-                isError: true,
-              );
-              try {
-                ad.dispose();
-              } catch (_) {}
-              if (identical(_entryInterstitialAd, ad)) {
-                _entryInterstitialAd = null;
-              }
-              unawaited(_prefetchEntryInterstitialAd());
-              finishFlow();
-            }
-          },
-          onAdFailedToLoad: (LoadAdError err) {
-            _logAdDebug(
-              'entry_interstitial',
-              'load_failed placement=$placement',
-              error: err,
-              isError: true,
-            );
-            finishFlow();
-          },
-        ),
-      );
-      await flowCompleter.future;
-    } catch (e) {
-      _logAdDebug(
-        'entry_interstitial',
-        'flow_exception placement=$placement',
-        error: e,
-        isError: true,
-      );
-    } finally {
-      loadTimeoutTimer?.cancel();
-      _isEntryInterstitialInFlight = false;
-      try {
-        _entryInterstitialAd?.dispose();
-      } catch (_) {}
-      _entryInterstitialAd = null;
-      unawaited(_prefetchEntryInterstitialAd());
-    }
-  }
-
   Future<DateTime> _getEstimatedNetworkTime() async {
     if (_networkTimeOffsetMs != null) {
       return DateTime.now().add(Duration(milliseconds: _networkTimeOffsetMs!));
@@ -9160,62 +7913,6 @@ class _DashboardScreenState extends State<DashboardScreen>
         _analysisSafetyMinGap - DateTime.now().difference(last);
     if (left <= Duration.zero) return null;
     return left;
-  }
-
-  int _viewWindowCount(
-    SharedPreferences prefs,
-    DateTime now, {
-    required String countKey,
-    required String lastViewKey,
-  }) {
-    final String accountUserId = _currentAccountUserId();
-    final int? lastMs = prefs.getInt(
-      _accountScopedKey(lastViewKey, userId: accountUserId),
-    );
-    if (lastMs == null) return 0;
-    final DateTime last = DateTime.fromMillisecondsSinceEpoch(lastMs);
-    if (now.difference(last) >= _storyGateCooldown) return 0;
-    return prefs.getInt(_accountScopedKey(countKey, userId: accountUserId)) ??
-        1;
-  }
-
-  Future<void> _incrementViewWindowCount(
-    SharedPreferences prefs,
-    DateTime now, {
-    required String countKey,
-    required String lastViewKey,
-  }) async {
-    final int current = _viewWindowCount(
-      prefs,
-      now,
-      countKey: countKey,
-      lastViewKey: lastViewKey,
-    );
-    final String accountUserId = _currentAccountUserId();
-    await _setAccountPrefInt(prefs, countKey, current + 1,
-        userId: accountUserId);
-    await _setAccountPrefInt(prefs, lastViewKey, now.millisecondsSinceEpoch,
-        userId: accountUserId);
-  }
-
-  Future<void> _incrementStoryWindowCount(
-      SharedPreferences prefs, DateTime now) async {
-    await _incrementViewWindowCount(
-      prefs,
-      now,
-      countKey: _storyWindowCountKey,
-      lastViewKey: _storyLastViewTimeKey,
-    );
-  }
-
-  Future<void> _incrementPhotoWindowCount(
-      SharedPreferences prefs, DateTime now) async {
-    await _incrementViewWindowCount(
-      prefs,
-      now,
-      countKey: _photoWindowCountKey,
-      lastViewKey: _photoLastViewTimeKey,
-    );
   }
 
   int _analysisWindowCount(SharedPreferences prefs, DateTime now) {
@@ -9456,7 +8153,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                _t('premium_main_description'),
+                _t('premium_benefit_no_ads'),
                 style: TextStyle(
                   color: isDarkMode ? Colors.white70 : Colors.black54,
                   fontSize: 12,
@@ -9544,18 +8241,6 @@ class _DashboardScreenState extends State<DashboardScreen>
                 icon: Icons.block_rounded,
                 accent: Colors.purple.shade300,
                 text: _t('premium_benefit_no_ads'),
-              ),
-              const SizedBox(height: 8),
-              _buildPremiumBenefit(
-                icon: Icons.flash_on_rounded,
-                accent: Colors.orange.shade300,
-                text: _t('premium_benefit_fast'),
-              ),
-              const SizedBox(height: 8),
-              _buildPremiumBenefit(
-                icon: Icons.all_inclusive_rounded,
-                accent: Colors.lightBlue.shade300,
-                text: _t('premium_benefit_unlimited'),
               ),
               if (purchaseNote.isNotEmpty) ...[
                 const SizedBox(height: 10),
@@ -9808,26 +8493,6 @@ class _DashboardScreenState extends State<DashboardScreen>
     return false;
   }
 
-  Future<bool> _promptPremiumPurchaseIfNeeded(
-      SharedPreferences prefs, DateTime now) async {
-    if (_adsDisabled) return true;
-    if (_analysisWindowCount(prefs, now) < 2) return true;
-    return _startPremiumPurchaseFlow();
-  }
-
-  // ---- Premium gate -------------------------------------------------------
-  // Every account gets ONE free analysis. After that, new analyses need
-  // Premium, and the "Not Following Back" / "Lost Followers" sections are
-  // Premium only. Admin (owner) accounts always have full access.
-  bool get _hasPremiumAccess =>
-      _isPremium || PurchasesService.instance.isPremium.value || _isAdminUser;
-
-  bool _isPremiumSection(String titleKey) =>
-      titleKey == 'non_followers' || titleKey == 'left_followers';
-
-  bool _isSectionLocked(String titleKey) =>
-      _isPremiumSection(titleKey) && !_hasPremiumAccess;
-
   bool _freeAnalysisUsed(SharedPreferences prefs, {String? userId}) {
     if (prefs.getBool(_accountScopedKey(_freeAnalysisUsedKey, userId: userId)) ==
         true) {
@@ -9838,83 +8503,6 @@ class _DashboardScreenState extends State<DashboardScreen>
         null;
   }
 
-  Future<bool> _showPremiumGateDialog({
-    required String titleTr,
-    required String titleEn,
-    required String bodyTr,
-    required String bodyEn,
-  }) async {
-    if (!mounted) return false;
-    final bool? goPremium = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: isDarkMode ? const Color(0xFF1A1A1A) : Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: Row(
-          children: <Widget>[
-            Icon(Icons.workspace_premium_rounded,
-                color: Colors.amber.shade600, size: 24),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                localizeTrEn(_lang, titleTr, titleEn),
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 16,
-                  color: isDarkMode ? Colors.white : Colors.black,
-                ),
-              ),
-            ),
-          ],
-        ),
-        content: Text(
-          localizeTrEn(_lang, bodyTr, bodyEn),
-          style: TextStyle(
-            color: isDarkMode ? Colors.white70 : Colors.black87,
-            height: 1.35,
-          ),
-        ),
-        actions: <Widget>[
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text(_t('cancel'))),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF833AB4),
-                foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(localizeTrEn(_lang, "Premium'a geç", 'Go Premium')),
-          ),
-        ],
-      ),
-    );
-    if (goPremium != true) return false;
-    return _startPremiumPurchaseFlow();
-  }
-
-  Future<bool> _showFreeAnalysisExhaustedDialog() {
-    _logFirebaseDiagnostic('purchase', 'free analysis exhausted dialog shown');
-    return _showPremiumGateDialog(
-      titleTr: 'Ücretsiz analiz hakkın bitti',
-      titleEn: 'Your free analysis is used up',
-      bodyTr:
-          "Her hesap için 1 ücretsiz analiz hakkı var ve bu hesapta kullanıldı. Yeni analiz yapmak için Premium gerekiyor. Premium'da bekleme süresi ve reklam yok.",
-      bodyEn:
-          'Every account gets 1 free analysis and this account has used it. A new analysis needs Premium. Premium has no waiting time and no ads.',
-    );
-  }
-
-  Future<bool> _showPremiumSectionDialog() {
-    _logFirebaseDiagnostic('purchase', 'premium section dialog shown');
-    return _showPremiumGateDialog(
-      titleTr: "Bu bölüm Premium'a özel",
-      titleEn: 'This section is Premium only',
-      bodyTr:
-          "Geri takip etmeyenleri ve takibi bırakanları görmek için Premium gerekiyor. Premium'da reklam ve bekleme süresi de yok.",
-      bodyEn:
-          'Seeing who does not follow you back and who unfollowed you needs Premium. Premium also removes ads and waiting time.',
-    );
-  }
 
   // ---- Premium nudges -----------------------------------------------------
   // Short, rotating reminders while the user browses the app. Throttled so
@@ -9934,7 +8522,7 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   Future<void> _maybeShowPremiumNudge({bool afterAnalysis = false}) async {
     if (!mounted || _adsDisabled || _isAdminUser || _isBanned) return;
-    if (isProcessing || _isRewardedLoading || _isEntryInterstitialInFlight) {
+    if (isProcessing) {
       return;
     }
     if (_appLifecycleState != AppLifecycleState.resumed) return;
@@ -9958,31 +8546,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     final int todayCount = prefs.getInt(dayKey) ?? 0;
     if (todayCount >= _premiumNudgeMaxPerDay) return;
 
-    final List<List<String>> messages = <List<String>>[
-      <String>[
-        "Premium'da reklam yok: analizini başlat, sonuçlar anında gelsin.",
-        'Premium has no ads: start an analysis and get results instantly.',
-      ],
-      <String>[
-        "Ücretsiz analiz hakkı hesap başına 1 tane. Premium'la istediğin an analiz et.",
-        'Free analysis is limited to 1 per account. With Premium, analyze whenever you want.',
-      ],
-      <String>[
-        'Hikayeleri reklam izlemeden aç: Premium bunu da kapsıyor.',
-        'Open stories without watching ads: Premium covers that too.',
-      ],
-      <String>[
-        "Premium'a geç: reklam yok, bekleme yok, sınırsız analiz.",
-        'Go Premium: no ads, no waiting, unlimited analyses.',
-      ],
-      <String>[
-        'Seni kimin takipten çıktığını beklemeden gör. Premium çok avantajlı.',
-        'See who unfollowed you without waiting. Premium is a great deal.',
-      ],
-    ];
-    final int index = (prefs.getInt('premium_nudge_index') ?? 0) %
-        messages.length;
-    final List<String> msg = messages[index];
+    final String message = _t('premium_benefit_no_ads');
 
     if (!mounted) return;
     final ScaffoldMessengerState? messenger =
@@ -9991,9 +8555,6 @@ class _DashboardScreenState extends State<DashboardScreen>
 
     await prefs.setInt('premium_nudge_last_ms', now.millisecondsSinceEpoch);
     await prefs.setInt(dayKey, todayCount + 1);
-    await prefs.setInt('premium_nudge_index', index + 1);
-    _logFirebaseDiagnostic('purchase', 'premium nudge shown index=$index');
-
     messenger.showSnackBar(SnackBar(
       behavior: SnackBarBehavior.floating,
       duration: const Duration(seconds: 7),
@@ -10005,7 +8566,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              localizeTrEn(_lang, msg[0], msg[1]),
+              message,
               style: const TextStyle(color: Colors.white),
             ),
           ),
@@ -10184,20 +8745,6 @@ class _DashboardScreenState extends State<DashboardScreen>
     return parts.join(' | ');
   }
 
-  void _logAdDebug(
-    String area,
-    String message, {
-    Object? error,
-    ResponseInfo? responseInfo,
-    bool isError = false,
-  }) {}
-
-  void _setGoogleAdWarning(String warning) {}
-
-  void _clearGoogleAdWarning() {}
-
-  double get _nativeAdSlotHeight =>
-      Platform.isIOS ? _nativeAdSlotHeightIos : _nativeAdSlotHeightAndroid;
 
   bool get _shouldShowHeaderBannerPanel {
     return !_adsDisabled && _isHeaderBannerLoaded && _headerBannerAd != null;
@@ -10230,38 +8777,6 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  bool get _shouldShowNativeAdPanel {
-    return !_adsDisabled && _isAdLoaded && _bannerAd != null;
-  }
-
-  Widget _buildNativeAdPanel(Color accentColor) {
-    if (!_isAdLoaded || _bannerAd == null) {
-      return const SizedBox.shrink();
-    }
-
-    final Color borderColor = accentColor.withOpacity(isDarkMode ? 0.20 : 0.12);
-    final Color surfaceColor = isDarkMode
-        ? Colors.white.withOpacity(0.07)
-        : Colors.black.withOpacity(0.04);
-
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: surfaceColor,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: borderColor),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.all(8),
-        child: SizedBox(
-          width: double.infinity,
-          height: _nativeAdSlotHeight,
-          child: AdWidget(ad: _bannerAd!),
-        ),
-      ),
-    );
-  }
 
   void _showDiagSnackBar(
     String message, {
@@ -13107,36 +11622,6 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
   }
 
-  Future<void> _showRemainingDialog() async {
-    if (_adsDisabled) return;
-    if (!mounted) return;
-    final remaining = _remainingToNextAnalysis;
-    if (remaining == null) {
-      showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(
-                  title: Text(_t('next_analysis')),
-                  content: Text(_t('next_analysis_ready')),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        child: Text(_t('cancel')))
-                  ]));
-    } else {
-      showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(
-                  title: Text(_t('please_wait')),
-                  content: Text(_t(
-                      'remaining_time', {'time': _formatDuration(remaining)})),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        child: Text(_t('cancel')))
-                  ]));
-    }
-  }
-
   Future<void> _toggleDarkMode() async {
     final prefs = await SharedPreferences.getInstance();
     setState(() {
@@ -13567,7 +12052,20 @@ class _DashboardScreenState extends State<DashboardScreen>
       );
       final int status = response.statusCode;
       final String body = _safeResponseBody(response).toLowerCase();
-      if (status == 200 && body.contains('"status":"ok"')) return true;
+      if (status == 200) {
+        final payload = jsonDecode(_safeResponseBody(response));
+        if (payload is Map && payload['status'] == 'ok') {
+          final profile = payload['user'];
+          if (profile is Map && (profile['pk'] ?? profile['id']).toString() == userId) {
+            final name = profile['username']?.toString().trim() ?? '';
+            if (!_isPlaceholderUsername(name)) {
+              final prefs = await SharedPreferences.getInstance();
+              await _setAccountPrefString(prefs, 'session_username', name, userId: userId);
+            }
+          }
+          return true;
+        }
+      }
       if (status == 401 || status == 403) return false;
       if (body.contains('login_required') ||
           body.contains('session_invalid') ||
@@ -13653,6 +12151,8 @@ class _DashboardScreenState extends State<DashboardScreen>
         userId: userId,
         userAgent: restoredUa,
       );
+      username = prefs.getString(_accountScopedKey('session_username', userId: userId)) ??
+          (prefs.getString('session_user_id') == userId ? username : null);
       // The probe may have received rotated cookies; don't overwrite them
       // with the older local copy below.
       final String probedCookie = (savedCookie ?? '').trim();
@@ -13749,16 +12249,13 @@ class _DashboardScreenState extends State<DashboardScreen>
     _stopStoryAutoScroll();
     _analysisProgressTimelineTimer?.cancel();
     _analysisProgressTimelineTimer = null;
-    _entryInterstitialPrefetchRetryTimer?.cancel();
-    _entryInterstitialPrefetchRetryTimer = null;
-    _entryInterstitialPrefetchTimeoutTimer?.cancel();
-    _entryInterstitialPrefetchTimeoutTimer = null;
-    _isEntryInterstitialPreloadInFlight = false;
 
     void clearState() {
       isLoggedIn = false;
       _isBanned = false;
       _hasAnalyzed = false;
+      _welcomeHandle = '';
+      _analysisUsed = false;
       currentUsername = "";
       savedCookie = null;
       savedUserId = null;
@@ -13854,30 +12351,18 @@ class _DashboardScreenState extends State<DashboardScreen>
       }
     });
     if (!mounted) return;
-    _entryInterstitialAd?.dispose();
-    _entryInterstitialAd = null;
     await _reloadBannerForConsentChange();
     await _updatePrivacyOptionsRequirement();
   }
 
   Future<void> _reloadBannerForConsentChange() async {
-    _bannerRetryTimer?.cancel();
-    _bannerRetryTimer = null;
     _headerBannerRetryTimer?.cancel();
     _headerBannerRetryTimer = null;
-    _isBannerLoadInFlight = false;
     _isHeaderBannerLoadInFlight = false;
-    try {
-      if (_bannerAd != null) {
-        _bannerAd!.dispose();
-      }
-    } catch (_) {}
     try {
       _headerBannerAd?.dispose();
     } catch (_) {}
-    _bannerAd = null;
     _headerBannerAd = null;
-    _isAdLoaded = false;
     _isHeaderBannerLoaded = false;
     if (mounted) {
       setState(() {});
@@ -14197,15 +12682,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                             _buildInfoBox(Icons.lock_outline,
                                 _t('login_prompt'), Colors.redAccent)
                           else
-                            _buildInfoBox(
-                                Icons.verified_user,
-                                _isPlaceholderUsername(currentUsername)
-                                    ? _t('welcome', {'username': ''})
-                                        .replaceAll(RegExp(r'[,，、،]\s*$'), '')
-                                        .trim()
-                                    : _t('welcome',
-                                        {'username': currentUsername}),
-                                Colors.green),
+                            _buildWelcomeBox(),
                           if (_remoteFlagsLoaded && _watchStoriesEnabled) ...[
                             const SizedBox(height: 12),
                             _buildStorySection(),
@@ -14216,11 +12693,9 @@ class _DashboardScreenState extends State<DashboardScreen>
                               height: 420,
                               alignment: Alignment.center,
                               child: ModernLoader(
-                                text: _isRewardedLoading
-                                    ? _t('loading_ad')
-                                    : (_progressValue >= 0.97
-                                        ? _t('processing_data')
-                                        : _t('fetching_data')),
+                                text: _progressValue >= 0.97
+                                    ? _t('processing_data')
+                                    : _t('fetching_data'),
                                 isDark: isDarkMode,
                                 progress: _progressValue,
                                 lang: _lang,
@@ -14241,10 +12716,18 @@ class _DashboardScreenState extends State<DashboardScreen>
                             const SizedBox(height: 30),
                           ] else ...[
                             Column(children: [
-                              _buildAnalysisReadyNowAboveButton(),
-                              _buildNextAnalysisInfo(),
+                              if (isLoggedIn)
+                                Text(_analysisUsed ? _analysisUsedMessage : localizeTrEn(
+                                    _lang, '1 analiz hakkın var.', 'You have one analysis available.')),
                               const SizedBox(height: 10),
                               _buildMainButton(isDarkMode),
+                              if (isLoggedIn && !_analysisUsed)
+                                TextButton.icon(
+                                  icon: const Icon(Icons.file_open_outlined),
+                                  onPressed: _importAnalysis,
+                                  label: Text(localizeTrEn(_lang, 'Instagram arşivinden analiz et',
+                                      'Analyze an Instagram export')),
+                                ),
                               if (isLoggedIn) ...[
                                 const SizedBox(height: 10),
                                 _buildLogoutButton(isDarkMode),
@@ -14260,10 +12743,6 @@ class _DashboardScreenState extends State<DashboardScreen>
                                   textColor: textColor,
                                   accent: primaryColor,
                                 ),
-                              ],
-                              if (_shouldShowNativeAdPanel) ...[
-                                const SizedBox(height: 18),
-                                _buildNativeAdPanel(primaryColor),
                               ],
                               const SizedBox(height: 10),
                               Text(_t('analysis_secure'),
@@ -14366,7 +12845,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                   cardColor,
                   textColor,
                   showCount: false,
-                  subtitle: _t('remove_ads_and_limits_subtitle'),
+                  subtitle: _t('premium_benefit_no_ads'),
                   iconWidget: SizedBox(
                     width: 40,
                     height: 40,
@@ -14407,8 +12886,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     final String title = titleKey == 'remove_ads_and_limits'
         ? _premiumCardTitle()
         : _t(titleKey, {'username': currentUsername});
-    final bool locked = _isSectionLocked(titleKey);
-    int badgeCount = locked ? 0 : (badges[titleKey] ?? 0);
+    final int badgeCount = badges[titleKey] ?? 0;
     final Widget iconNode = iconWidget ?? Icon(icon, color: color, size: 35);
 
     return GestureDetector(
@@ -14454,10 +12932,6 @@ class _DashboardScreenState extends State<DashboardScreen>
         } else if (titleKey == 'remove_ads_and_limits') {
           _logFirebaseDiagnostic('purchase', 'premium card tapped');
           await _showPremiumCardPurchaseDialog();
-        } else if (_isSectionLocked(titleKey)) {
-          _logFirebaseDiagnostic(
-              'purchase', 'locked section tapped key=$titleKey');
-          await _showPremiumSectionDialog();
         } else {
           Map<String, String> targetMap = followersMap;
           if (titleKey == 'following') targetMap = followingMap;
@@ -14535,10 +13009,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                   ),
                 ),
               ],
-              if (showCount && locked)
-                Icon(Icons.lock_outline,
-                    color: Colors.amber.shade600, size: 26),
-              if (showCount && !locked)
+              if (showCount)
                 Text(count,
                     style: TextStyle(
                         fontSize: 24,
@@ -14580,11 +13051,11 @@ class _DashboardScreenState extends State<DashboardScreen>
             offset: const Offset(0, 8))
       ]),
       child: ElevatedButton.icon(
-        onPressed: _isClearingData
+        onPressed: _isClearingData || (isLoggedIn && _analysisUsed)
             ? null
             : (isLoggedIn
                 ? () =>
-                    unawaited(_refreshData(startProcessingImmediately: true))
+                    unawaited(_refreshData())
                 : () async {
                     final dynamic result = await Navigator.push(
                         context,
@@ -14686,14 +13157,6 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   void _setAnalysisProgressCap(double cap) {
     _analysisProgressCap = max(_analysisProgressCap, cap);
-  }
-
-  double _requiredCoverageRatio(int expectedTotal) {
-    final int total = max(0, expectedTotal);
-    if (total >= 8000) return 0.56;
-    if (total >= 3500) return 0.60;
-    if (total >= 1500) return 0.66;
-    return 0.72;
   }
 
   void _startAnalysisProgressTimeline() {
@@ -14804,12 +13267,74 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (hold > Duration.zero) await Future.delayed(hold);
   }
 
-  Future<void> _refreshData({
-    bool startProcessingImmediately = false,
-    bool skipStartPrompt = false,
-  }) async {
+  Future<void> _importAnalysis() async {
+    final account = savedUserId;
+    if (account == null || !isLoggedIn || _isBanned || _analysisStarting || isProcessing) return;
+    _analysisStarting = true;
+    bool processing = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted || savedUserId != account || _freeAnalysisUsed(prefs, userId: account)) return;
+      final name = _isPlaceholderUsername(currentUsername) ? '#$account' : '@$currentUsername';
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(localizeTrEn(_lang, 'Instagram arşivi', 'Instagram export')),
+          content: Text(localizeTrEn(_lang,
+            '$name için tüm zamanları kapsayan JSON arşivini aç. following.json ve tüm followers dosyalarını birlikte seç. Başarılı analiz bir hakkını kullanır.',
+            'Extract the all-time JSON export for $name. Select following.json and every followers JSON file together. A successful analysis uses your one analysis.')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(_t('cancel'))),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(localizeTrEn(_lang, 'Dosyaları seç', 'Select files'))),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+      final files = await openFiles(acceptedTypeGroups: const [
+        XTypeGroup(label: 'JSON', extensions: ['json'], mimeTypes: ['application/json'], uniformTypeIdentifiers: ['public.json']),
+      ]);
+      if (files.isEmpty) return;
+      final data = InstagramExport();
+      for (final file in files) {
+        data.add(file.name, await file.readAsString());
+      }
+      data.validate();
+      if (!mounted || !isLoggedIn || savedUserId != account) return;
+      processing = true;
+      setState(() => isProcessing = true);
+      await _processData(data.followers, data.following);
+      await _setAccountPrefBool(prefs, _freeAnalysisUsedKey, true, userId: account);
+      if (mounted) {
+        setState(() => _analysisUsed = true);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_t('data_updated'))));
+      }
+    } on FormatException {
+      _showAnalysisWarning(localizeTrEn(_lang, 'Aynı arşivden following.json ve tüm followers JSON dosyalarını seç.',
+          'Select following.json and all followers JSON files from the same export.'));
+    } catch (_) {
+      _showAnalysisWarning(localizeTrEn(_lang, 'Arşiv analizi tamamlanamadı.', 'The export analysis could not be completed.'));
+    } finally {
+      _analysisStarting = false;
+      if (mounted && processing) setState(() => isProcessing = false);
+    }
+  }
+
+  Future<void> _refreshData() async {
     if (_isBanned) return;
-    if (isProcessing) return;
+    if (isProcessing || _analysisStarting) return;
+    _analysisStarting = true;
+    try {
+      await _performAnalysis();
+    } finally {
+      _analysisStarting = false;
+    }
+  }
+
+  bool _analysisStarting = false;
+  bool _analysisUsed = false;
+  String get _analysisUsedMessage => localizeTrEn(_lang,
+      'Bu hesabın analiz hakkı kullanıldı.', 'This account has used its analysis.');
+  Future<void> _performAnalysis() async {
     _logFirebaseDiagnostic(
       'analysis',
       'refreshData start: isLoggedIn=$isLoggedIn '
@@ -14817,9 +13342,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       'hasCookie=${(savedCookie ?? '').trim().isNotEmpty} '
       'hasUserId=${(savedUserId ?? '').trim().isNotEmpty} '
       'isAdmin=$_isAdminUser adsDisabled=$_adsDisabled '
-      'hasAnalyzed=$_hasAnalyzed '
-      'startProcessingImmediately=$startProcessingImmediately '
-      'skipStartPrompt=$skipStartPrompt',
+      'hasAnalyzed=$_hasAnalyzed',
     );
     bool processingStarted = false;
     void startProcessingUi() {
@@ -14834,7 +13357,6 @@ class _DashboardScreenState extends State<DashboardScreen>
         _progressValue = 0.05;
         _progressTarget = 0.05;
       });
-      unawaited(_prefetchEntryInterstitialAd());
       // Keep the first phase conservative so users don't hit ~84% too early.
       _setAnalysisProgressCap(0.28);
       _startAnalysisProgressTimeline();
@@ -14856,60 +13378,10 @@ class _DashboardScreenState extends State<DashboardScreen>
       processingStarted = false;
     }
 
-    // The rewarded ad runs while the analysis fetches in the background, so
-    // the user doesn't wait for the ad before the scan starts. Results are
-    // only committed after the ad resolves (see awaitRewardedAdGate).
-    Future<Map<String, dynamic>>? pendingRewardedAd;
-    void startRewardedAdInBackground() {
-      if (!processingStarted && mounted) startProcessingUi();
-      final Future<Map<String, dynamic>> adFuture =
-          _showRewardedAdWithResult();
-      pendingRewardedAd = adFuture;
-      unawaited(adFuture.then((adResult) {
-        if (adResult["status"] == false && _isUserCausedAdFailure(adResult)) {
-          _analysisAbortedByAd = true;
-          _fetchChunkStopRequested = true;
-        }
-      }));
-    }
-
-    void showAdAbortedMessage() {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(localizeTrEn(
-          _lang,
-          'Analiz için reklamın sonuna kadar izlenmesi gerekiyor. Reklam ödül verilmeden kapandı, lütfen tekrar dene.',
-          'The ad has to be watched to the end for the analysis. It closed before the reward was granted, please try again.',
-        )),
-        backgroundColor: Colors.orange.shade700,
-        duration: const Duration(seconds: 5),
-      ));
-    }
-
-    Future<bool> awaitRewardedAdGate() async {
-      final Future<Map<String, dynamic>>? adFuture = pendingRewardedAd;
-      if (adFuture == null) return true;
-      final Map<String, dynamic> adResult = await adFuture;
-      if (adResult["status"] == false) {
-        final String adError = (adResult["error"] ?? '').toString().trim();
-        if (adError.isNotEmpty) _setGoogleAdWarning(adError);
-        if (_isUserCausedAdFailure(adResult)) {
-          stopProcessingUi();
-          showAdAbortedMessage();
-          return false;
-        }
-      }
-      return true;
-    }
-
     // Called when a fetch phase stopped early. Never leave the user with a
     // silent "nothing happened": say why the analysis did not finish.
     void abortAfterFetchStop() {
       stopProcessingUi();
-      if (_analysisAbortedByAd) {
-        showAdAbortedMessage();
-        return;
-      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(localizeTrEn(
@@ -14927,8 +13399,6 @@ class _DashboardScreenState extends State<DashboardScreen>
     String cookie = (savedCookie ?? '').trim();
     String userId = (savedUserId ?? '').trim();
     _fetchChunkStopRequested = false;
-    _analysisAbortedByAd = false;
-    _justWatchedReward = false;
     if (!_enableFetchChunkResume) {
       // Drop cursors saved by older builds so a new scan never starts in the
       // middle of the list with an empty map.
@@ -14969,12 +13439,10 @@ class _DashboardScreenState extends State<DashboardScreen>
       _scheduleIgVerificationGuide('session_invalid');
       return;
     }
-    // One free analysis per account. After that a new analysis needs Premium,
-    // and the user is told right here why nothing is starting.
-    if (!_hasPremiumAccess && _freeAnalysisUsed(prefs, userId: userId)) {
+    if (_freeAnalysisUsed(prefs, userId: userId)) {
       stopProcessingUi();
-      final bool unlocked = await _showFreeAnalysisExhaustedDialog();
-      if (!unlocked) return;
+      if (mounted) _showAnalysisWarning(_analysisUsedMessage);
+      return;
     }
     final String uaToUse = _resolveUserAgent();
     _storyTrayRefreshQueued = _watchStoriesEnabled;
@@ -14993,176 +13461,31 @@ class _DashboardScreenState extends State<DashboardScreen>
       return;
     }
 
-    bool initialLoginAdHandled = false;
-    if (skipStartPrompt && !_adsDisabled) {
-      final int? lastMs = prefs.getInt(
-        _accountScopedKey('last_update_time', userId: userId),
-      );
-      final DateTime now = DateTime.now();
-      final int analysisCount = _analysisWindowCount(prefs, now);
-      if (lastMs != null && analysisCount >= 2) {
-        final bool premiumAccepted =
-            await _promptPremiumPurchaseIfNeeded(prefs, now);
-        if (!premiumAccepted) return;
-      } else {
-        startRewardedAdInBackground();
-      }
-      initialLoginAdHandled = true;
-    }
-
-    try {
-      final DateTime now = await _getEstimatedNetworkTime();
-      _refreshNetworkTimeOffset();
-      final int? lastMs = prefs.getInt(
-        _accountScopedKey('last_update_time', userId: userId),
-      );
-      if (lastMs != null) {
-        final DateTime last = DateTime.fromMillisecondsSinceEpoch(lastMs);
-        final Duration wait = _analysisCooldown - now.difference(last);
-        _logFirebaseDiagnostic(
-          'analysis',
-          '30h cooldown check: wait=${wait.inMinutes}m '
-          'adsDisabled=$_adsDisabled isAdmin=$_isAdminUser',
-        );
-        if (wait > Duration.zero) {
-          final bool adsDisabled = _adsDisabled;
-          final int analysisCount = _analysisWindowCount(prefs, now);
-          if (skipStartPrompt) {
-            // First-login flow starts directly, but still enforces ad gate when ads are enabled.
-            if (!adsDisabled && !initialLoginAdHandled) {
-              if (analysisCount >= 2) {
-                final bool premiumAccepted =
-                    await _promptPremiumPurchaseIfNeeded(prefs, now);
-                if (!premiumAccepted) return;
-              } else {
-                startRewardedAdInBackground();
-              }
-            }
-          } else {
-            if (mounted) {
-              if (!adsDisabled && analysisCount >= 2) {
-                final bool premiumAccepted =
-                    await _promptPremiumPurchaseIfNeeded(prefs, now);
-                if (!premiumAccepted) {
-                  stopProcessingUi();
-                  return;
-                }
-              } else {
-                final bool? wantWatch = await showDialog<bool>(
-                    context: context,
-                    builder: (ctx) => AlertDialog(
-                          title: Text(_t('start_analysis_question')),
-                          content: Text(adsDisabled
-                              ? _t('analysis_ready_risk')
-                              : _t('remaining_time',
-                                  {'time': _formatDuration(wait)})),
-                          actions: [
-                            TextButton(
-                                onPressed: () => Navigator.pop(ctx, false),
-                                child: Text(_t('cancel'))),
-                            ElevatedButton(
-                                style: ElevatedButton.styleFrom(
-                                    backgroundColor: Colors.blueAccent,
-                                    foregroundColor: Colors.white),
-                                onPressed: () => Navigator.pop(ctx, true),
-                                child: Text(adsDisabled
-                                    ? _t('start_analysis')
-                                    : _t('watch_ad'))),
-                          ],
-                        ));
-
-                if (wantWatch == true) {
-                  // When ads are disabled (premium / admin), skip the rewarded ad entirely.
-                  if (!adsDisabled) startRewardedAdInBackground();
-                } else {
-                  stopProcessingUi();
-                  return;
-                }
-              }
-            } else {
-              stopProcessingUi();
-              return;
-            }
-          }
-        }
-      }
-    } catch (_) {}
-
-    if (!processingStarted && mounted) {
-      startProcessingUi();
-    }
-
-    // Exactly one ad per analysis, shown at the start while the scan keeps
-    // running behind it, so the user never waits for an ad *and* the scan.
-    // If no rewarded ad was started above, show the interstitial now instead
-    // of after the results.
-    if (pendingRewardedAd == null && !_adsDisabled) {
-      unawaited(_showEntryInterstitialIfEligible('analysis_end'));
-    }
-
-    bool freeAnalysisSpentNow = false;
+    if (!mounted) return;
+    startProcessingUi();
     Future<void> spendFreeAnalysis() async {
-      try {
-        await _setAccountPrefBool(prefs, _freeAnalysisUsedKey, true,
-            userId: userId);
-      } catch (_) {}
-      if (!_hasPremiumAccess) freeAnalysisSpentNow = true;
+      await _setAccountPrefBool(prefs, _freeAnalysisUsedKey, true, userId: userId);
+      if (mounted && savedUserId == userId) setState(() => _analysisUsed = true);
     }
 
     String analysisPhase = 'analysis';
     String analysisEndpoint = '';
     try {
-     analysisPhase = 'user_info';
-
-// user_info ayrı bir Instagram endpoint'idir. Bu endpoint 429 verdiğinde
-// _retryIg() üzerinden tekrar denemek, 429'u global risk cooldown'una
-// çevirip bütün analizi "ig_cooldown_active" ile kesebiliyordu.
-//
-// Bu yüzden user_info yalnızca bir kez deneniyor.
-// 429 gelirse pagination'ı doğrudan çalıştırıyoruz.
-// Toplamlar bilinmiyorsa 0 bırakmak önemli: mevcut map uzunluğunu
-// "gerçek toplam" kabul edersek pagination erken bitebilir.
-Map<String, dynamic> info;
-
-try {
-  final Map<String, dynamic>? fetched =
-      await _fetchUserInfoRaw(userId, cookie, uaToUse);
-
-  if (fetched == null) {
-    throw Exception('invalid_payload');
-  }
-
-  info = fetched;
-} catch (e) {
-  final String raw = e.toString().toLowerCase();
-
-  if (!raw.contains('http_429') && !raw.contains('429')) {
-    rethrow;
-  }
-
-  info = <String, dynamic>{
-    'username': currentUsername,
-    'follower_count': 0,
-    'following_count': 0,
-    '_user_info_fallback': '429_pagination',
-  };
-
-  _logIgDiagnostic(
-    'user_info_fallback',
-    'user_info returned HTTP 429; continuing directly with pagination '
-        'without using partial cached map sizes as the real totals.',
-    label: 'analysis.user_info',
-    uri: Uri.parse(
-        'https://www.instagram.com/api/v1/users/$userId/info/'),
-    statusCode: 429,
-    isError: false,
-  );
-}
+      analysisPhase = 'user_info';
+      Map<String, dynamic> info;
+      try {
+        info = await _fetchUserInfoRaw(userId, cookie, uaToUse) ?? {};
+      } catch (error) {
+        // Missing profile metadata does not imply an empty relationship list.
+        final reason = error.toString();
+        if (!['invalid_json', 'invalid_payload', 'http_404'].any(reason.endsWith)) rethrow;
+        info = {};
+      }
 
       // Kullanıcı adı güncelle
       if (info['username'] != null) {
-        String freshUser = info['username'].toString();
-        if (currentUsername != freshUser) {
+        final String freshUser = info['username'].toString().trim();
+        if (!_isPlaceholderUsername(freshUser) && currentUsername != freshUser) {
           setState(() => currentUsername = freshUser);
           _setAccountPrefString(prefs, 'session_username', freshUser,
               userId: userId);
@@ -15188,14 +13511,6 @@ try {
       final double followingSpan = fetchSpanTotal - followersSpan;
       final double followingStart = baseProgress + followersSpan;
       _setAnalysisProgressCap(baseProgress + 0.04);
-
-      final bool hasStoredData =
-          followersMap.isNotEmpty || followingMap.isNotEmpty;
-      if (hasStoredData && tFollowers == 0 && tFollowing == 0) {
-        _showAnalysisWarning(localizeTrEn(_lang,
-            'Instagram veri döndürmedi.', 'Instagram returned no data.'));
-        return;
-      }
 
       final bool canRunDelta = _canRunDeltaProbe(
         prefs: prefs,
@@ -15286,7 +13601,6 @@ try {
             baselineFollowingSig == probeFollowingSig;
 
         if (noChange) {
-          if (!await awaitRewardedAdGate()) return;
           _logFirebaseDiagnostic(
             'analysis',
             'fast probe: no change detected, followers=$tFollowers following=$tFollowing',
@@ -15334,13 +13648,6 @@ try {
           _setAnalysisProgressCap(0.985);
           await _finishProgressUi();
 
-          if (_justWatchedReward) {
-            if (mounted) {
-              setState(() => _justWatchedReward = false);
-            } else {
-              _justWatchedReward = false;
-            }
-          }
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                 content: Text(_t('analysis_fast_no_change')),
@@ -15407,11 +13714,7 @@ try {
       _setAnalysisProgressCap(0.92);
       _setAnalysisProgressCap(0.96);
 
-      final double followersCoverageNeeded = _requiredCoverageRatio(tFollowers);
-      final double followingCoverageNeeded = _requiredCoverageRatio(tFollowing);
-
-      if (tFollowers > 0 &&
-          fetchedFollowers < (tFollowers * followersCoverageNeeded)) {
+      if (fetchedFollowers < tFollowers) {
         _showAnalysisWarning(localizeTrEn(
           _lang,
           'Veri yükleme kesildi: takipçi verisi eksik ($fetchedFollowers/$tFollowers). Biraz bekleyip tekrar deneyin.',
@@ -15419,8 +13722,7 @@ try {
         ));
         return;
       }
-      if (tFollowing > 0 &&
-          fetchedFollowing < (tFollowing * followingCoverageNeeded)) {
+      if (fetchedFollowing < tFollowing) {
         _showAnalysisWarning(localizeTrEn(
           _lang,
           'Veri yükleme kesildi: takip edilen verisi eksik ($fetchedFollowing/$tFollowing). Biraz bekleyip tekrar deneyin.',
@@ -15429,7 +13731,6 @@ try {
         return;
       }
 
-      if (!await awaitRewardedAdGate()) return;
       if (nFollowers.isNotEmpty || nFollowing.isNotEmpty) {
         _setAnalysisProgressCap(0.985);
         await Future.delayed(const Duration(milliseconds: 16));
@@ -15449,7 +13750,6 @@ try {
             probeFollowing: nFollowing,
           );
           await _finishProgressUi();
-          if (_justWatchedReward) setState(() => _justWatchedReward = false);
           if (mounted)
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                 content: Text(_t('data_updated')),
@@ -15473,7 +13773,6 @@ try {
           ));
           await _finishProgressUi();
 
-          if (_justWatchedReward) setState(() => _justWatchedReward = false);
           if (mounted)
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                 content: Text(_t('data_updated')),
@@ -15483,10 +13782,11 @@ try {
         // Empty result with unknown totals (user_info throttled or without
         // counts) is not a success: it used to show a green "data updated"
         // snackbar while nothing was written.
-        final bool totalsKnown = info['_user_info_fallback'] == null &&
-            info.containsKey('follower_count') &&
-            info.containsKey('following_count');
+        final bool totalsKnown = _toIntOrNull(info['follower_count']) == 0 &&
+            _toIntOrNull(info['following_count']) == 0;
         if (tFollowers == 0 && tFollowing == 0 && totalsKnown) {
+          await _processData(nFollowers, nFollowing);
+          await spendFreeAnalysis();
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                 content: Text(_t('data_updated')),
@@ -15630,38 +13930,6 @@ try {
           _analysisStartedAt = null;
           _progressValue = _progressTarget.clamp(0.0, 1.0);
         });
-      }
-      if (freeAnalysisSpentNow && mounted) {
-        // Tell the user right away that the free analysis is gone, instead of
-        // letting them find out on the next attempt.
-        _logFirebaseDiagnostic('purchase', 'free analysis spent notice shown');
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 9),
-          backgroundColor: const Color(0xFF2B1F00),
-          content: Row(
-            children: <Widget>[
-              Icon(Icons.workspace_premium_rounded,
-                  color: Colors.amber.shade400, size: 22),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  localizeTrEn(
-                    _lang,
-                    "Ücretsiz analiz hakkını kullandın. Yeni analiz için Premium gerekiyor.",
-                    'You used your free analysis. A new analysis needs Premium.',
-                  ),
-                  style: const TextStyle(color: Colors.white),
-                ),
-              ),
-            ],
-          ),
-          action: SnackBarAction(
-            label: 'PREMIUM',
-            textColor: Colors.amber.shade400,
-            onPressed: () => unawaited(_showPremiumCardPurchaseDialog()),
-          ),
-        ));
       }
       if (isLoggedIn && !_isBanned && _storyTrayRefreshQueued) {
         // force: the tray load requested during the analysis was deferred,
@@ -16172,28 +14440,6 @@ if (response.statusCode == 429) {
       }
       try {
         final String rawBody = _safeResponseBody(response);
-        final String contentEncoding = response.headers.entries
-            .firstWhere(
-              (entry) => entry.key.toLowerCase() == 'content-encoding',
-              orElse: () => const MapEntry<String, String>('content-encoding', ''),
-            )
-            .value
-            .toLowerCase()
-            .trim();
-        if (contentEncoding.contains('br')) {
-          terminalError = 'brotli_response_received';
-          _logIgDiagnostic(
-            'response_decode_error',
-            'Instagram returned Brotli despite identity encoding request; JSON parsing skipped.',
-            label: 'fetchUserInfoRaw.web',
-            uri: Uri.parse('https://www.instagram.com/api/v1/users/$userId/info/'),
-            statusCode: response.statusCode,
-            responseHeaders: response.headers,
-            responseBody: rawBody,
-            isError: true,
-          );
-          return null;
-        }
         final body = jsonDecode(rawBody);
         if (body is Map && body['user'] is Map) {
           return body['user'] as Map<String, dynamic>;
@@ -16287,7 +14533,6 @@ if (response.statusCode == 429) {
     int currentCount = targetMap.length;
     String? terminalError;
     final int expected = max(1, totalExpected);
-    final double requiredCoverageRatio = _requiredCoverageRatio(expected);
     final int sessionStartCount = currentCount;
     final bool applyChunkLimit = _enableFetchChunkResume && maxPages == null;
     const int sessionChunkLimit = 1000;
@@ -16317,23 +14562,10 @@ if (response.statusCode == 429) {
       adaptiveJitterMaxMs = scaleMs(4000);
       adaptiveMinGapMaxMs = scaleMs(6000);
     }
-    int repeatedCursorCount = 0;
+    final seenCursors = <String>{};
     int pageIndex = 0;
     final int? pageLimit = (maxPages != null && maxPages > 0) ? maxPages : null;
 
-    bool hasEnoughCoverageToStopEarly() {
-      if (totalExpected <= 0) return false;
-      final double coverage = currentCount / expected;
-      return coverage >= requiredCoverageRatio;
-    }
-
-    bool shouldStopAfterIgWarning() {
-      if (expected > 500) {
-        _registerIgRiskSignal();
-        return true;
-      }
-      return hasEnoughCoverageToStopEarly();
-    }
 
     void slowDownAdaptivePacing() {
       adaptiveMinGapMs = min(
@@ -16346,17 +14578,10 @@ if (response.statusCode == 429) {
     while (hasNext) {
       pageIndex++;
       if (pageLimit != null && pageIndex > pageLimit) break;
-      // The ad was closed without a reward, so the result will be discarded
-      // anyway. Stop hitting Instagram instead of fetching for minutes.
-      if (_analysisAbortedByAd) {
-        hasNext = false;
-        break;
-      }
-
       // Stable request base
       const String base = "https://www.instagram.com/api/v1/";
       final String? requestCursor = nextMaxId;
-      final Uri baseUri = Uri.parse("$base$endpoint");
+      final Uri baseUri = Uri.parse("$base$endpoint/");
 
       // Instagram tarafında daha güvenli ve doğal görünen düşük sayfa boyutu.
       // Keep page size stable across pagination. Changing count while reusing
@@ -16432,10 +14657,6 @@ if (response.statusCode == 429) {
         final String? warning = _detectIgWarningFromMap(data);
         if (warning != null) {
           slowDownAdaptivePacing();
-          if (shouldStopAfterIgWarning()) {
-            hasNext = false;
-            break;
-          }
           terminalError = 'ig_warning:$warning';
           throw Exception(terminalError);
         }
@@ -16443,20 +14664,17 @@ if (response.statusCode == 429) {
         if (status == 'fail') {
           slowDownAdaptivePacing();
           final String rawMsg = data['message']?.toString().trim() ?? '';
-          if (shouldStopAfterIgWarning()) {
-            hasNext = false;
-            break;
-          }
           terminalError =
               rawMsg.isNotEmpty ? 'ig_warning:$rawMsg' : 'ig_warning';
           throw Exception(terminalError);
         }
 
-        final List users = data['users'] is List ? data['users'] : const [];
+        if (data['users'] is! List) throw const FormatException('invalid_payload');
+        final List users = data['users'] as List;
         for (final dynamic u in users) {
-          if (u is! Map) continue;
+          if (u is! Map) throw const FormatException('invalid_payload');
           final String username = (u['username'] ?? '').toString().trim();
-          if (username.isEmpty) continue;
+          if (username.isEmpty) throw const FormatException('invalid_payload');
           final String pk = (u['pk'] ?? u['pk_id'] ?? '').toString().trim();
           if (pk.isNotEmpty) {
             _storyUserPks[username.toLowerCase()] = pk;
@@ -16478,24 +14696,12 @@ if (response.statusCode == 429) {
         if (onProgress != null) onProgress(currentCount);
 
         final String? nextCursor = data['next_max_id']?.toString();
-        if (nextCursor != null &&
-            nextCursor.isNotEmpty &&
-            requestCursor != null &&
-            nextCursor == requestCursor) {
-          repeatedCursorCount++;
-        } else {
-          repeatedCursorCount = 0;
-        }
-        nextMaxId =
-            (nextCursor != null && nextCursor.isNotEmpty) ? nextCursor : null;
+        nextMaxId = nextCursor == null || nextCursor.isEmpty ? null : nextCursor;
         hasNext = nextMaxId != null;
-        if (repeatedCursorCount >= 3) {
-          hasNext = false;
+        if (nextMaxId != null && !seenCursors.add(nextMaxId)) {
+          throw const FormatException('invalid_payload: repeated cursor');
         }
         if (pageLimit != null && pageIndex >= pageLimit) {
-          hasNext = false;
-        }
-        if (totalExpected > 0 && currentCount >= totalExpected) {
           hasNext = false;
         }
         if (applyChunkLimit &&
@@ -16535,11 +14741,6 @@ if (response.statusCode == 429) {
 
         if (response.statusCode == 429) {
           _activateIgSafetyCooldownFromHeaders(response.headers);
-        }
-        if ((response.statusCode == 429 || response.statusCode >= 500) &&
-            hasEnoughCoverageToStopEarly()) {
-          hasNext = false;
-          break;
         }
         if (response.statusCode == 401 || response.statusCode == 403) {
           terminalError = 'session_invalid';
@@ -16600,7 +14801,9 @@ if (response.statusCode == 429) {
       }
       return;
     }
-    final String username = usernameRaw;
+    final prefs = await SharedPreferences.getInstance();
+    final cachedName = prefs.getString(_accountScopedKey('session_username', userId: userId)) ?? '';
+    final String username = _isPlaceholderUsername(usernameRaw) ? cachedName : usernameRaw;
 
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -16649,10 +14852,6 @@ if (response.statusCode == 429) {
     if (_isBanned) return;
     _storyTrayRefreshQueued = false;
     await _loadStoredData();
-    unawaited(_refreshData(
-      startProcessingImmediately: true,
-      skipStartPrompt: true,
-    ));
   }
 
   Future<void> _processData(
@@ -17230,6 +15429,8 @@ if (response.statusCode == 429) {
         storedNewFollowers.isNotEmpty;
     if (mounted) {
       setState(() {
+        _welcomeHandle = _accountPrefString(prefs, 'welcome_handle', userId: accountUserId) ?? '';
+        _analysisUsed = _freeAnalysisUsed(prefs, userId: accountUserId);
         followersMap = storedFollowers;
         followingMap = storedFollowing;
         unfollowersMap = storedUnfollowers;
@@ -17464,6 +15665,48 @@ if (response.statusCode == 429) {
     }
     _lastIgVerificationPromptAt = now;
     unawaited(_showIgSecurityVerificationGuide(code));
+  }
+
+  String _welcomeHandle = '';
+
+  Widget _buildWelcomeBox() {
+    final hasProfileName = !_isPlaceholderUsername(currentUsername);
+    final handle = hasProfileName ? currentUsername : _welcomeHandle;
+    if (handle.isNotEmpty) {
+      return _buildInfoBox(Icons.account_circle_outlined,
+          _t('welcome', {'username': '@$handle'}), Colors.green);
+    }
+    return TextButton.icon(
+      icon: const Icon(Icons.account_circle_outlined),
+      label: Text(localizeTrEn(_lang, 'Hoş geldiniz · Kullanıcı adını ekle',
+          'Welcome · Add your username')),
+      onPressed: _enterWelcomeHandle,
+    );
+  }
+
+  Future<void> _enterWelcomeHandle() async {
+    final account = savedUserId;
+    if (account == null) return;
+    String input = '';
+    final handle = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, update) => AlertDialog(
+        title: Text(localizeTrEn(_lang, 'Karşılamada görünecek kullanıcı adı', 'Username for your greeting')),
+        content: TextField(autofocus: true, maxLength: 30, autocorrect: false,
+          decoration: const InputDecoration(prefixText: '@'),
+          onChanged: (value) => update(() => input = value.trim())),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(_t('cancel'))),
+          TextButton(onPressed: RegExp(r'^[a-zA-Z0-9._]{1,30}$').hasMatch(input)
+              ? () => Navigator.pop(ctx, input) : null,
+            child: Text(localizeTrEn(_lang, 'Kaydet', 'Save'))),
+        ],
+      )),
+    );
+    if (handle == null || !mounted || savedUserId != account) return;
+    setState(() => _welcomeHandle = handle);
+    final prefs = await SharedPreferences.getInstance();
+    await _setAccountPrefString(prefs, 'welcome_handle', handle, userId: account);
   }
 
   Widget _buildInfoBox(IconData icon, String text, Color color) {
@@ -17703,9 +15946,7 @@ if (response.statusCode == 429) {
 
     if (!canSeeDiagnostics && cleanDetails.isNotEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(_t('analysis_failed_reason', {
-          'reason': _t('analysis_failed_hint'),
-        })),
+        content: Text(reason),
         duration: const Duration(seconds: 5),
         backgroundColor: _storySnackColor(tone: 'error'),
       ));
@@ -17793,16 +16034,6 @@ if (response.statusCode == 429) {
     return _appSnackColorForTone(isDark: isDarkMode, tone: tone);
   }
 
-  bool _isUserCausedAdFailure(Map<String, dynamic> adResult) {
-    final String reason = (adResult['reason'] ?? '').toString().toLowerCase();
-    final String error = (adResult['error'] ?? '').toString().toLowerCase();
-    return reason.contains('user_cancel') ||
-        reason.contains('cancelled_by_user') ||
-        reason.contains('reward_not_earned') ||
-        reason.contains('consent_denied') ||
-        error.contains('user cancel') ||
-        error.contains('cancelled by user');
-  }
 
   void _ensureStoryAutoScroll() {
     if (!_watchStoriesEnabled) return;
@@ -17833,69 +16064,6 @@ if (response.statusCode == 429) {
   void _stopStoryAutoScroll() {
     _storyAutoTimer?.cancel();
     _storyAutoTimer = null;
-  }
-
-  void _showStoryAdPendingSnackBar() {
-    if (!mounted) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
-    messenger.showSnackBar(SnackBar(
-      content: Text(_t('story_ad_wait')),
-      duration: const Duration(seconds: 1),
-      backgroundColor: _storySnackColor(),
-    ));
-  }
-
-  Future<bool> _showStoryAdGate() async {
-    return _showViewAdGate(
-      incrementer: _incrementStoryWindowCount,
-    );
-  }
-
-  Future<bool> _showPhotoAdGate() async {
-    return _showViewAdGate(
-      incrementer: _incrementPhotoWindowCount,
-    );
-  }
-
-  Future<bool> _showViewAdGate({
-    required Future<void> Function(SharedPreferences prefs, DateTime now)
-        incrementer,
-  }) async {
-    if (_adsDisabled) return true;
-    if (!mounted) return false;
-    if (_isRewardedLoading) {
-      _showStoryAdPendingSnackBar();
-      return false;
-    }
-
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    final DateTime now = DateTime.now();
-    _showStoryAdPendingSnackBar();
-    await Future.delayed(const Duration(milliseconds: 800));
-    final adResult = await _showRewardedAdWithResult(
-      adUnitOverride: Platform.isAndroid
-          ? _storyRewardedAdUnitIdAndroid
-          : _storyRewardedAdUnitIdIos,
-    );
-    if (adResult["status"] == false) {
-      final String reason = (adResult["reason"] ?? '').toString().toLowerCase();
-      if (reason == 'ad_busy') {
-        _showStoryAdPendingSnackBar();
-        return false;
-      }
-      final String adError = (adResult["error"] ?? '').toString().trim();
-      if (adError.isNotEmpty) _setGoogleAdWarning(adError);
-      final bool userCaused = _isUserCausedAdFailure(adResult);
-      if (!userCaused) {
-        _showStoryAdPendingSnackBar();
-        await Future.delayed(const Duration(milliseconds: 1500));
-        return true;
-      }
-      return false;
-    }
-    await incrementer(prefs, now);
-    return true;
   }
 
   List<_StoryProfile> _getStoryProfiles() {
@@ -18090,7 +16258,7 @@ if (response.statusCode == 429) {
           );
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: (isLoggedIn && !_isRewardedLoading)
+      onTap: isLoggedIn
           ? () => _handleStoryTap(profile)
           : null,
       child: Column(
@@ -18188,10 +16356,6 @@ if (response.statusCode == 429) {
 
   Future<void> _handleStoryTap(_StoryProfile profile) async {
     if (!_watchStoriesEnabled) return;
-    if (_isRewardedLoading) {
-      _showStoryAdPendingSnackBar();
-      return;
-    }
     final String? action = await showModalBottomSheet<String>(
         context: context,
         backgroundColor: isDarkMode ? const Color(0xFF1A1A1A) : Colors.white,
@@ -18243,8 +16407,6 @@ if (response.statusCode == 429) {
         }
         return;
       }
-      final bool ok = await _showPhotoAdGate();
-      if (!ok) return;
       _showProfilePhoto(profile);
     } else if (action == 'story') {
       if (!isLoggedIn) {
@@ -18257,8 +16419,6 @@ if (response.statusCode == 429) {
         }
         return;
       }
-      final bool ok = await _showStoryAdGate();
-      if (!ok) return;
       _openSecretStoryViewer(profile);
     }
   }
@@ -19164,47 +17324,6 @@ if (response.statusCode == 429) {
     }
   }
 
-  Widget _buildNextAnalysisInfo() {
-    if (!isLoggedIn) {
-      return const SizedBox.shrink();
-    }
-    final TextStyle style = TextStyle(
-      fontSize: 12,
-      fontWeight: FontWeight.w700,
-      color: isDarkMode ? Colors.white : Colors.black87,
-    );
-    final bool adsDisabled = _adsDisabled;
-    if (adsDisabled) {
-      return Text(_t('analysis_ready_risk'), style: style);
-    }
-    final remaining = _remainingToNextAnalysis;
-    if (remaining == null) return const SizedBox.shrink();
-    final String label =
-        '${_t('next_analysis')}: ${_formatDuration(remaining)}';
-    return GestureDetector(
-        onTap: _showRemainingDialog, child: Text(label, style: style));
-  }
-
-  Widget _buildAnalysisReadyNowAboveButton() {
-    if (!isLoggedIn) return const SizedBox.shrink();
-    if (_adsDisabled) return const SizedBox.shrink();
-    if (_remainingToNextAnalysis != null) return const SizedBox.shrink();
-
-    final Color readyColor = isDarkMode ? Colors.greenAccent : Colors.green;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Text(
-        _t('next_analysis_ready'),
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w800,
-          color: readyColor.withOpacity(0.92),
-        ),
-      ),
-    );
-  }
-
   @override
   void dispose() {
     _premiumNudgeTimer?.cancel();
@@ -19220,22 +17339,15 @@ if (response.statusCode == 429) {
     _cancelCountdown();
     _cancelLegalHoldTimer();
     _consentWatchTimer?.cancel();
-    _bannerRetryTimer?.cancel();
     _headerBannerRetryTimer?.cancel();
-    _entryInterstitialPrefetchRetryTimer?.cancel();
-    _entryInterstitialPrefetchTimeoutTimer?.cancel();
     _ownerFcmTokenRefreshSub?.cancel();
-    _isBannerLoadInFlight = false;
     _isHeaderBannerLoadInFlight = false;
-    _isEntryInterstitialPreloadInFlight = false;
     _storyAutoTimer?.cancel();
     _stopProgressPump();
     _stopAnalysisProgressTimeline();
     _storyScrollController.dispose();
     _firebaseDiagnosticEvents.dispose();
     _recentFirebaseAnalysisRows.dispose();
-    _entryInterstitialAd?.dispose();
-    _bannerAd?.dispose();
     _headerBannerAd?.dispose();
     _httpClient.close();
     super.dispose();
@@ -19279,12 +17391,8 @@ if (response.statusCode == 429) {
     if (pin == '3333') {
       await prefs.remove(_accountScopedKey('last_update_time'));
       _startCountdownFromStoredTime();
-      _bannerRetryTimer?.cancel();
-      _bannerRetryTimer = null;
       _consentWatchTimer?.cancel();
       _consentWatchTimer = null;
-      _isBannerLoadInFlight = false;
-      _bannerAd?.dispose();
       if (!_debugPinUnlocked) {
         _debugPinUnlocked = true;
         try {
@@ -19294,8 +17402,6 @@ if (response.statusCode == 429) {
       if (mounted)
         setState(() {
           _adsHidden = true;
-          _bannerAd = null;
-          _isAdLoaded = false;
         });
       unawaited(_openDiagnosticsConsole(initialTabIndex: 0));
     }
