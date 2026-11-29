@@ -47,7 +47,7 @@ API anahtarını kaynak dosyalara yazma.
    (örneğin `38`). Bu alana `38.0.0` yazma; alan derleme sayacıdır.
    Sürüm adı `pubspec.yaml` dosyasından alınır.
 3. Derleme sonrasında `shorebird-build-info/build.txt` içindeki Xcode ve
-   CocoaPods sürümlerini kaydet. Sonraki yamalarda aynı sürümleri seç.
+   CocoaPods sürümlerini kaydet. Release ve yama aynı sabit ayarları kullanır.
 4. Akış Shorebird release oluşturur ve imzalı IPA'yı mevcut App Store Connect
    bağlantısıyla TestFlight'a yükler. TestFlight/mağaza dağıtımını tamamla.
 5. Build artifacts içindeki `shorebird-build-info/pubspec.lock` ve
@@ -59,28 +59,10 @@ API anahtarını kaynak dosyalara yazma.
 
 1. Herhangi bir Dart dosyasındaki düzeltmeyi yapıp Codemagic'in kaynak deposuna
    aktar. Yama için uygulamanın sürüm/build numarasını artırma.
-2. **Start new build** → **VERDICT Shorebird Patch - Internetten Kod Guncelle** seç.
-3. `release_version` alanına Shorebird Console'daki hedef iOS sürümünü gir.
-   `38.0.1+39` için `xcode_version=26.6`, `cocoapods_version=1.17.0`
-   ve `full_icon_font=auto` kullan. Başka bir release için derleme kaydındaki
-   araç sürümlerini seç. `full_icon_font=auto`, build 39'da küçültülmüş fontu,
-   yeni Codemagic release'lerinde tam fontu seçer. Başka bir eski release
-   küçültülmüş fontla oluşturulmuşsa `false` seç.
-4. İlk kontrol için `dry_run=true` bırak: derler ve uyumluluğu kontrol eder,
-   yama yayımlamaz. Yayınlamak için `dry_run=false` seç.
-   Bu alan `true` / `false` seçenekli bir listedir. Eski bir build'i yeniden
-   denemek yerine güncel kaynakla **Start new build** başlat; eski build eski
-   YAML ve betiği kullanabilir. Ön kontrol hedefi, kanalı ve normalize edilmiş
-   `dry_run` değerini logda gösterir.
-5. `track=staging` test yamasıdır, normal mağaza kullanıcılarına gitmez.
-   Gerçek iPhone'da Mac üzerinden
-   `shorebird preview --platforms=ios --release-version=38.0.1+39 --track=staging`
-   ile test edilebilir. Test edilen kaynak commit'ini sabit tut.
-6. Aynı test edilmiş kodu `dry_run=false`, `track=stable` ile çalıştırınca
-   kullanıcılara yama gider. Build 39 için native fark uyarısı alınırsa
-   `dry_run=false`, `track=staging` ile üretilen yamayı iPhone'da dene.
-   Giriş, oturum ve analiz doğrulandıktan sonra aynı yamayı Shorebird
-   Console'dan `stable` kanalına taşı. Bu workflow App Store'a IPA yüklemez.
+2. **Start new build** → **VERDICT Shorebird Patch - Kullanıcılara Gönder** seç.
+3. `release_version` alanına Shorebird Console'daki tam iOS sürümünü gir
+   (örneğin `38.0.1+39`). Başarılı derleme yamayı doğrudan `stable` kanalına
+   yayımlar. Araç sürümleri sabittir ve font ayarı hedef sürüme göre seçilir.
 
 Bir yama yalnızca hedef release'e uygulanır. Birden fazla Shorebird release'i
 kullanılıyorsa gerekli her release için ayrı yama üret.
@@ -93,8 +75,9 @@ derleyip değişen kodu gönderir; `main.dart` ile sınırlı değildir. Ham kay
 klasörü telefona gönderilmez, kullanılmayan kod derlemede elenebilir.
 
 Swift/Kotlin, native eklentiler, Flutter motoru, izinler ve gömülü görsel/fontlar
-yama kapsamı dışındadır. Build 39'un iOS kaynakları ve bağımlılık kilitleri
-eşleştiğinde staging, yeniden derlenen native dosyalardaki farklara izin verir.
+yama kapsamı dışındadır. Build 39'un iOS kaynakları, bağımlılık kilitleri
+ve derleme araçları eşleştiğinde yeniden derlenen native dosyalardaki farklara
+izin verilir.
 Cihazda release'in native kodu kullanılır. Shorebird asset farklarını ve diğer
 release'lerdeki native farkları denetlemeye devam eder.
 

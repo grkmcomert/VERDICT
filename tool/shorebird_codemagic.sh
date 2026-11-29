@@ -17,37 +17,16 @@ case "$mode" in
     FULL_ICON_FONT=true
     ;;
   patch|validate-patch)
-    [[ "${RELEASE_VERSION:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]] || { echo 'Enter the exact release_version, including +build number.'; exit 1; }
-    [[ "${PATCH_TRACK:-}" == staging || "${PATCH_TRACK:-}" == stable ]] || { echo 'Invalid patch track'; exit 1; }
-    dry_run_value="${PATCH_DRY_RUN:-}"
-    dry_run_value="${dry_run_value#"${dry_run_value%%[![:space:]]*}"}"
-    dry_run_value="${dry_run_value%"${dry_run_value##*[![:space:]]}"}"
-    case "$dry_run_value" in
-      [Tt][Rr][Uu][Ee]) PATCH_DRY_RUN=true ;;
-      [Ff][Aa][Ll][Ss][Ee]) PATCH_DRY_RUN=false ;;
-      *) echo 'Invalid dry_run value: select true or false.' >&2; exit 1 ;;
-    esac
+    [[ "${RELEASE_VERSION:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]] || { echo 'Enter the exact release_version, including +build number.' >&2; exit 1; }
     # Build 38 predates the current native setCookies implementation.
     if [[ "$RELEASE_VERSION" == "38.0.0+38" ]]; then
       echo '38.0.0+38 is incompatible with current native code. Create a new release without reverting cookie support.' >&2
       exit 1
     fi
-    PATCH_ALLOW_BUILD_FLAG_DIFFS="${PATCH_ALLOW_BUILD_FLAG_DIFFS:-false}"
-    case "$PATCH_ALLOW_BUILD_FLAG_DIFFS" in
-      true|false) ;;
-      *) echo 'Invalid allow_build_flag_diffs value.' >&2; exit 1 ;;
-    esac
-    FULL_ICON_FONT="${PATCH_FULL_ICON_FONT:-auto}"
-    case "$FULL_ICON_FONT" in
-      auto)
-        FULL_ICON_FONT=true
-        if [[ "$RELEASE_VERSION" == 38.0.1+39 ]]; then
-          FULL_ICON_FONT=false
-        fi
-        ;;
-      true|false) ;;
-      *) echo 'Invalid full_icon_font value.' >&2; exit 1 ;;
-    esac
+    FULL_ICON_FONT=true
+    if [[ "$RELEASE_VERSION" == 38.0.1+39 ]]; then
+      FULL_ICON_FONT=false
+    fi
     target_version="$RELEASE_VERSION"
     ;;
   *) echo 'Usage: bash tool/shorebird_codemagic.sh release|validate-release|patch|validate-patch'; exit 1 ;;
@@ -62,7 +41,7 @@ fi
 echo "Target: $target_version; full icon font: $FULL_ICON_FONT"
 if [[ "$mode" == validate-* ]]; then
   if [[ "$mode" == validate-patch ]]; then
-    echo "Track: $PATCH_TRACK; dry run: $PATCH_DRY_RUN"
+    echo 'Publishing track: stable'
   fi
   exit 0
 fi
@@ -108,7 +87,7 @@ trap save_build_info EXIT
   echo "Source commit: ${CM_COMMIT:-unknown}"
   echo "Full icon font: $FULL_ICON_FONT"
   if [[ "$mode" == patch ]]; then
-    echo "Track: $PATCH_TRACK; dry run: $PATCH_DRY_RUN"
+    echo 'Track: stable'
   fi
   xcodebuild -version
   pod --version
@@ -121,28 +100,21 @@ if [[ "$mode" == release ]]; then
     --export-options-plist="$HOME/export_options.plist" "${dart_args[@]}"
 else
   patch_args=()
-  if [[ "$PATCH_DRY_RUN" == true ]]; then
-    patch_args+=(--dry-run)
-  fi
-  # Only on request: accept a --dart-define difference from the release.
-  if [[ "$PATCH_ALLOW_BUILD_FLAG_DIFFS" == true ]]; then
-    patch_args+=(--allow-build-flag-diffs)
-  fi
   # Build 39 was produced on a different CI image. Allow rebuilt native
-  # binaries on staging only when the toolchain, sources from ad33bb5,
+  # binaries only when the toolchain, sources from ad33bb5,
   # and lockfiles from the release artifacts are in use. The two excluded
   # files are edited by the shared localization and signing steps.
-  if [[ "$target_version" == 38.0.1+39 && "$PATCH_TRACK" == staging ]] &&
+  if [[ "$target_version" == 38.0.1+39 ]] &&
       grep -qx 'Build version 17F113' shorebird-build-info/build.txt &&
       grep -qx '1\.17\.0' shorebird-build-info/build.txt &&
       [[ "$(git ls-tree HEAD -- ios pubspec.yaml pubspec.lock | git hash-object --stdin)" == 9d8968a1c54c9b6961ff5c8dc581bb0cd25997c5 ]] &&
       git diff --quiet HEAD -- ios pubspec.yaml pubspec.lock \
         ':(exclude)ios/Runner/Info.plist' ':(exclude)ios/Runner.xcodeproj/project.pbxproj'; then
-    echo 'Build 39: release sources and locks match. Staging will keep the release native binaries.'
+    echo 'Build 39: release sources and locks match. Devices will keep the release native binaries.'
     patch_args+=(--allow-native-diffs)
   fi
   shorebird patch ios \
-    --release-version="$RELEASE_VERSION" --track="$PATCH_TRACK" \
+    --release-version="$RELEASE_VERSION" --track=stable \
     --export-options-plist="$HOME/export_options.plist" \
     ${patch_args[@]+"${patch_args[@]}"} "${dart_args[@]}"
 fi
