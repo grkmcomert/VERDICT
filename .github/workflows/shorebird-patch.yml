@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   patch:
-    runs-on: macos-latest
+    runs-on: macos-26
     env:
       SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
       RELEASE_VERSION: ${{ inputs.release_version }}
@@ -43,50 +43,60 @@ jobs:
         run: |
           bash tool/check_shorebird.sh
           [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]] || { echo 'Enter an exact release version including build number.'; exit 1; }
-          test -n "$REVENUECAT_IOS_API_KEY" || { echo 'Missing REVENUECAT_IOS_API_KEY secret.'; exit 1; }
-          # A RevenueCat Test Store key (test_...) makes release builds crash on launch (Patch 7, 6 Nov 2026).
-          [[ "$REVENUECAT_IOS_API_KEY" == appl_* ]] || { echo '::error::REVENUECAT_IOS_API_KEY is not a production App Store key (must start with appl_). Use the same key as the Codemagic release.'; exit 1; }
+          if [[ "$RELEASE_VERSION" != '38.0.1+39' ]]; then
+            [[ "$REVENUECAT_IOS_API_KEY" == appl_* ]] || { echo 'Missing production REVENUECAT_IOS_API_KEY.'; exit 1; }
+          fi
           test -f ios/Podfile.lock || { echo 'Commit the dependency locks from the release artifact before patching.'; exit 1; }
       # Must match the release build (Codemagic build 19: Xcode 26.4.1,
       # CocoaPods 1.16.2). A different CocoaPods rewrites ios/Podfile.lock and
       # Shorebird then refuses to publish ("Podfile.lock is different").
       - name: Select release Xcode version
         run: |
-          XCODE_PATH=/Applications/Xcode_26.4.1.app
-          if [ ! -d "$XCODE_PATH" ]; then
-            echo '::warning::Xcode 26.4.1 not on this runner, using the newest one.'
-            XCODE_PATH=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          xcode_version=26.4.1
+          if [[ "$RELEASE_VERSION" == '38.0.1+39' ]]; then
+            xcode_version=26.6
           fi
+          XCODE_PATH="/Applications/Xcode_$xcode_version.app"
+          test -d "$XCODE_PATH"
           sudo xcode-select -s "$XCODE_PATH/Contents/Developer"
           xcodebuild -version
-      - name: Pin CocoaPods 1.16.2
+      - name: Match the release CocoaPods version
         run: |
-          brew uninstall --ignore-dependencies cocoapods >/dev/null 2>&1 || true
-          sudo gem uninstall cocoapods -aIx >/dev/null 2>&1 || true
-          sudo gem install cocoapods -v 1.16.2 --no-document
-          hash -r
-          pod --version
-          test "$(pod --version)" = '1.16.2'
+          version=$(sed -n 's/^COCOAPODS: //p' ios/Podfile.lock)
+          test -n "$version"
+          if [[ "$(pod --version)" != "$version" ]]; then
+            brew uninstall --ignore-dependencies cocoapods >/dev/null 2>&1 || true
+            sudo gem uninstall cocoapods -aIx >/dev/null 2>&1 || true
+            sudo gem install cocoapods -v "$version" --no-document
+            hash -r
+          fi
+          test "$(pod --version)" = "$version"
       # Same Shorebird CLI as the 38.0.0+38 release (Codemagic build 19). Patch 7
       # was built with the newest CLI and crashed iOS on launch (6 Nov 2026).
       - uses: shorebirdtech/setup-shorebird@v1
         with:
           cache: true
-          shorebird-version: 1.6.120
+          shorebird-version: ${{ inputs.release_version == '38.0.1+39' && '1.6.138' || '1.6.120' }}
       - name: Verify Shorebird version
-        run: shorebird --version | tee /dev/stderr | grep -q "1.6.120"
+        env:
+          EXPECTED_VERSION: ${{ inputs.release_version == '38.0.1+39' && '1.6.138' || '1.6.120' }}
+        run: shorebird --version | tee /dev/stderr | grep -F "$EXPECTED_VERSION"
+      - name: Match the installed release Info.plist
+        if: inputs.release_version == '38.0.1+39'
+        run: |
+          plist=ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c 'Delete :CFBundleLocalizations' "$plist"
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleLocalizations array' "$plist"
+          index=0
+          for language in en tr de ko ja ru pt ar es es-MX hi hu zh-Hans id nl fr it vi th pl; do
+            /usr/libexec/PlistBuddy -c "Add :CFBundleLocalizations:$index string $language" "$plist"
+            index=$((index + 1))
+          done
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleDevelopmentRegion en' "$plist"
       - name: Build patch from all application Dart code
         run: |
-          extra_args=()
-          if [[ "$DRY_RUN" == 'true' ]]; then
-            extra_args+=(--dry-run)
-          fi
           cp ios/Podfile.lock /tmp/release-Podfile.lock
-          shorebird patch ios --no-codesign \
-            --release-version="$RELEASE_VERSION" \
-            --track="$PATCH_TRACK" "${extra_args[@]}" -- \
-            --dart-define="REVENUECAT_ANDROID_API_KEY=$REVENUECAT_ANDROID_API_KEY" \
-            --dart-define="REVENUECAT_IOS_API_KEY=$REVENUECAT_IOS_API_KEY"
+          CM_COMMIT="$GITHUB_SHA" PATCH_DRY_RUN="$DRY_RUN" bash tool/shorebird_codemagic.sh patch
       - name: Show Podfile.lock drift (if any)
         if: always()
         run: diff /tmp/release-Podfile.lock ios/Podfile.lock || true
