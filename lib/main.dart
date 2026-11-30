@@ -84,6 +84,205 @@ Future<void> _pushCookiesToWebViewStore(Map<String, String> cookies) async {
   } catch (_) {}
 }
 
+// Instagram answers some API reads (user info, follower lists) with an empty
+// HTTP 429 when they come from Dart's own HTTP stack, while the very same
+// request made by a real WKWebView on instagram.com goes through. This sends
+// the app's Instagram API reads from a hidden WebView instead. Anything that
+// goes wrong with the WebView itself returns null, and the caller falls back
+// to the normal Dart HTTP client. A real HTTP status (including 429) is
+// always returned as is.
+class _IgWebTransport {
+  static const Duration _backoffAfterFailure = Duration(minutes: 3);
+  static const String _installScript = r'''
+window.__vrGet = function(id, url, hdrs, timeoutMs) {
+  var ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+  var timer = ctl ? setTimeout(function() { ctl.abort(); }, timeoutMs) : null;
+  var m = document.cookie.match(/(?:^|; )csrftoken=([^;]+)/);
+  var h = {};
+  for (var k in hdrs) { h[k] = hdrs[k]; }
+  if (m) { h['X-CSRFToken'] = decodeURIComponent(m[1]); }
+  fetch(url, {credentials: 'include', headers: h, signal: ctl ? ctl.signal : undefined})
+    .then(function(r) {
+      return r.text().then(function(text) {
+        var rh = {};
+        r.headers.forEach(function(v, k) { rh[k] = v; });
+        return {id: id, status: r.status, headers: rh, body: text};
+      });
+    })
+    .catch(function(e) { return {id: id, error: String(e)}; })
+    .then(function(out) {
+      if (timer) { clearTimeout(timer); }
+      VrBridge.postMessage(JSON.stringify(out));
+    });
+};
+''';
+
+  WebViewController? _controller;
+  Future<bool>? _initFuture;
+  DateTime? _failedAt;
+  String _syncedSession = '';
+  int _seq = 0;
+  final Map<int, Completer<Map<String, dynamic>>> _pending =
+      <int, Completer<Map<String, dynamic>>>{};
+
+  static bool handles(Uri uri) =>
+      uri.scheme == 'https' &&
+      uri.host == 'www.instagram.com' &&
+      uri.path.startsWith('/api/');
+
+  static Map<String, String> _cookieMap(String header) {
+    final Map<String, String> out = <String, String>{};
+    for (final String part in header.split(';')) {
+      final int eq = part.indexOf('=');
+      if (eq <= 0) continue;
+      final String name = part.substring(0, eq).trim();
+      final String value = part.substring(eq + 1).trim();
+      if (name.isNotEmpty && value.isNotEmpty) out[name] = value;
+    }
+    return out;
+  }
+
+  void _onMessage(JavaScriptMessage message) {
+    try {
+      final dynamic data = jsonDecode(message.message);
+      if (data is! Map) return;
+      final int? id = (data['id'] as num?)?.toInt();
+      if (id == null) return;
+      final Completer<Map<String, dynamic>>? waiting = _pending.remove(id);
+      if (waiting != null && !waiting.isCompleted) {
+        waiting.complete(Map<String, dynamic>.from(data));
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> _init(String cookieHeader) async {
+    try {
+      final Map<String, String> cookies = _cookieMap(cookieHeader);
+      if (cookies.isNotEmpty) {
+        await _pushCookiesToWebViewStore(cookies);
+        _syncedSession = cookies['sessionid'] ?? '';
+      }
+      final Completer<bool> loaded = Completer<bool>();
+      final WebViewController controller = WebViewController()
+        ..setJavaScriptMode(JavaScriptMode.unrestricted)
+        ..addJavaScriptChannel('VrBridge', onMessageReceived: _onMessage)
+        ..setNavigationDelegate(
+          NavigationDelegate(
+            onPageFinished: (String url) {
+              if (!loaded.isCompleted) loaded.complete(true);
+            },
+            onWebResourceError: (WebResourceError error) {
+              if (error.isForMainFrame != false && !loaded.isCompleted) {
+                loaded.complete(false);
+              }
+            },
+          ),
+        );
+      await controller.loadRequest(
+          Uri.parse('https://www.instagram.com/robots.txt'));
+      final bool ok = await loaded.future
+          .timeout(const Duration(seconds: 15), onTimeout: () => false);
+      if (!ok) return false;
+      await controller.runJavaScript(_installScript);
+      _controller = controller;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _markFailed() {
+    _failedAt = DateTime.now();
+    _initFuture = null;
+    _controller = null;
+  }
+
+  Future<bool> _ensureReady(String cookieHeader) async {
+    final DateTime? failed = _failedAt;
+    if (failed != null &&
+        DateTime.now().difference(failed) < _backoffAfterFailure) {
+      return false;
+    }
+    _initFuture ??= _init(cookieHeader);
+    final bool ok = await _initFuture!;
+    if (!ok) {
+      _markFailed();
+      return false;
+    }
+    // Same account keeps the cookies the WebView already holds; only push
+    // again when the app's session changed (new login, rotated sessionid).
+    final Map<String, String> cookies = _cookieMap(cookieHeader);
+    final String session = cookies['sessionid'] ?? '';
+    if (session.isNotEmpty && session != _syncedSession) {
+      await _pushCookiesToWebViewStore(cookies);
+      _syncedSession = session;
+    }
+    return true;
+  }
+
+  Future<http.Response?> get(
+      Uri uri, Map<String, String> headers, Duration timeout) async {
+    final String cookieHeader =
+        (headers['Cookie'] ?? headers['cookie'] ?? '').trim();
+    if (!await _ensureReady(cookieHeader)) return null;
+    final WebViewController? controller = _controller;
+    if (controller == null) return null;
+
+    final Map<String, String> forward = <String, String>{
+      'x-ig-app-id': '936619743392459',
+      'x-requested-with': 'XMLHttpRequest',
+      'x-asbd-id': '129477',
+      'accept': '*/*',
+    };
+    headers.forEach((String key, String value) {
+      final String lower = key.toLowerCase();
+      if (value.trim().isEmpty) return;
+      if (lower == 'x-ig-app-id' ||
+          lower == 'x-ig-www-claim' ||
+          lower == 'x-asbd-id' ||
+          lower == 'x-requested-with') {
+        forward[lower] = value;
+      }
+    });
+
+    final int id = ++_seq;
+    final Completer<Map<String, dynamic>> done =
+        Completer<Map<String, dynamic>>();
+    _pending[id] = done;
+    try {
+      await controller.runJavaScript(
+          'window.__vrGet($id, ${jsonEncode(uri.toString())}, '
+          '${jsonEncode(forward)}, ${timeout.inMilliseconds});');
+      final Map<String, dynamic> data =
+          await done.future.timeout(timeout + const Duration(seconds: 3));
+      if (data['error'] != null || data['status'] == null) {
+        _markFailed();
+        return null;
+      }
+      final Map<String, String> responseHeaders = <String, String>{};
+      final dynamic rawHeaders = data['headers'];
+      if (rawHeaders is Map) {
+        rawHeaders.forEach((dynamic k, dynamic v) {
+          responseHeaders[k.toString().toLowerCase()] = v.toString();
+        });
+      }
+      responseHeaders.putIfAbsent(
+          'content-type', () => 'text/plain; charset=utf-8');
+      return http.Response.bytes(
+        utf8.encode((data['body'] ?? '').toString()),
+        (data['status'] as num).toInt(),
+        headers: responseHeaders,
+      );
+    } catch (_) {
+      _pending.remove(id);
+      _markFailed();
+      return null;
+    }
+  }
+}
+
+final _IgWebTransport _igWebTransport = _IgWebTransport();
+
 Future<void> _clearInstagramWebSessionStorage() async {
   try {
     await WebViewCookieManager()
@@ -7085,17 +7284,14 @@ class _DashboardScreenState extends State<DashboardScreen>
   Future<String?> _fetchUsernameFromCurrentUser(
       String userId, String cookie, String userAgent) async {
     try {
-      final response = await http
-          .get(
-            Uri.parse(
-                'https://www.instagram.com/api/v1/accounts/current_user/?edit=true'),
-            headers: _buildWebHeaders(cookie, userAgent,
-                dsUserId: userId, igWwwClaim: _igWwwClaimToken),
-          )
-          .timeout(const Duration(seconds: 8));
-      _refreshSessionCookieFromResponseHeaders(
-        response.headers,
-        requestCookie: cookie,
+      final http.Response response = await _igGet(
+        Uri.parse(
+            'https://www.instagram.com/api/v1/accounts/current_user/?edit=true'),
+        headers: _buildWebHeaders(cookie, userAgent,
+            dsUserId: userId, igWwwClaim: _igWwwClaimToken),
+        minGap: const Duration(milliseconds: 460),
+        jitterMaxMs: 320,
+        debugLabel: 'fetchUsername.currentUser',
       );
       if (response.statusCode != 200) return null;
       final payload = jsonDecode(_safeResponseBody(response));
@@ -14301,6 +14497,25 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
   }
 
+  Future<http.Response> _igTransportGet(
+    Uri uri,
+    Map<String, String> headers, {
+    required String label,
+  }) async {
+    if (_IgWebTransport.handles(uri)) {
+      final http.Response? viaWebView =
+          await _igWebTransport.get(uri, headers, _igRequestTimeout);
+      if (viaWebView != null) {
+        _logIgDiagnostic('transport', 'sent through WebView',
+            label: label, uri: uri);
+        return viaWebView;
+      }
+      _logIgDiagnostic('transport', 'WebView unavailable, using Dart HTTP',
+          label: label, uri: uri);
+    }
+    return _httpClient.get(uri, headers: headers).timeout(_igRequestTimeout);
+  }
+
   Future<http.Response> _igGet(
     Uri uri, {
     required Map<String, String> headers,
@@ -14327,8 +14542,8 @@ class _DashboardScreenState extends State<DashboardScreen>
       () async {
         try {
           final http.Response response =
-              await _httpClient.get(uri, headers: requestHeaders).timeout(
-                    _igRequestTimeout,
+              await _igTransportGet(uri, requestHeaders, label: label).timeout(
+                    _igRequestTimeout * 3,
                   );
           stopwatch.stop();
           _logIgDiagnostic(
@@ -14468,8 +14683,16 @@ class _DashboardScreenState extends State<DashboardScreen>
     }());
   }
 
+  // Set when users/{id}/info answers 429; the endpoint is skipped until then
+  // so the username retries and repeated analyses do not keep hitting it.
+  DateTime? _userInfoThrottledUntil;
+
   Future<Map<String, dynamic>?> _fetchUserInfoRaw(
       String userId, String cookie, String ua) async {
+    final DateTime? throttledUntil = _userInfoThrottledUntil;
+    if (throttledUntil != null && DateTime.now().isBefore(throttledUntil)) {
+      throw Exception('http_429');
+    }
     String? terminalError;
 
     Map<String, dynamic>? parseUser(http.Response response) {
@@ -14494,6 +14717,7 @@ if (response.statusCode == 429) {
   // Buradaki 429'u global Instagram güvenlik cooldown'una
   // dönüştürme. Çağıran analiz akışı kontrollü fallback yapacak.
   terminalError = 'http_429';
+  _userInfoThrottledUntil = DateTime.now().add(const Duration(minutes: 30));
   return null;
       }
       if (response.statusCode != 200) {
